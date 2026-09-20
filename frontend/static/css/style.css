@@ -1,0 +1,865 @@
+/* =====================================================
+   GLOBAL
+   ===================================================== */
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+
+html {
+    scroll-behavior: smooth;
+}
+
+
+body {
+
+    font-family:
+        Inter,
+        "Segoe UI",
+        Arial,
+        sans-serif;
+
+    background: #0f1113;
+
+    color: #e8eaed;
+
+    line-height: 1.5;
+}
+
+
+a {
+    color: inherit;
+    text-decoration: none;
+}
+
+
+/* =====================================================
+   HEADER
+   ===================================================== */
+
+.site-header {
+
+    width: 100%;
+
+    height: 72px;
+
+    display: flex;
+
+    align-items: center;
+
+    justify-content: space-between;
+
+    padding: 0 38px;
+
+    background: #181a1d;
+
+    border-bottom: 1px solid #2b2f34;
+
+    position: sticky;
+
+    top: 0;
+
+    z-index: 100;
+}
+
+
+/* =====================================================
+   BRAND
+   ===================================================== */
+
+.brand {
+
+    display: flex;
+
+    flex-direction: column;
+
+    justify-content: center;
+}
+
+
+.brand-name {
+
+    color: #f1f3f4;
+
+    font-size: 25px;
+
+    font-weight: 600;
+
+    letter-spacing: -0.5px;
+}
+
+
+.brand-subtitle {
+
+    margin-top: 1px;
+
+    color: #7f868d;
+
+    font-size: 10px;
+
+    letter-spacing: 0.2px;
+}
+
+
+/* =====================================================
+   HEADER RIGHT
+   ===================================================== */
+
+.header-right {
+
+    display: flex;
+
+    align-items: center;
+
+    gap: 12px;
+}
+
+
+/* =====================================================
+   WEATHER
+   ===================================================== */
+
+.weather-box {
+
+    min-width: 145px;
+
+    display: flex;
+
+    align-items: center;
+
+    gap: 10px;
+
+    padding: 7px 12px;
+
+    background: #202327;
+
+    border: 1px solid #30353b;
+
+    border-radius: 9px;
+}
+
+
+.weather-icon {
+
+    font-size: 25px;
+
+    line-height: 1;
+}
+
+
+.weather-details {
+
+    display: flex;
+
+    flex-direction: column;
+}
+
+
+.weather-temperature {
+
+    color: #eeeeee;
+
+    font-size: 15px;
+
+    font-weight: 600;
+
+    line-height: 1.1;
+}
+
+
+.weather-condition {
+
+    margin-top: 2px;
+
+    color: #9da3a9;
+
+    font-size: 10px;
+}
+
+
+.weather-location {
+
+    color: #6f767d;
+
+    font-size: 9px;
+}
+
+
+/* =====================================================
+   LOGOUT
+   ===================================================== */
+
+.logout-button {
+
+    padding: 8px 13px;
+
+    border: 1px solid #343940;
+
+    border-radius: 7px;
+
+    background: #1e2124;
+
+    color: #aeb4ba;
+
+    font-size: 11px;
+
+    transition:
+        background .2s ease,
+        color .2s ease,
+        border-color .2s ease;
+}
+
+
+.logout-button:hover {
+
+    background: #292d31;
+
+    border-color: #4a5057;
+
+    color: #eeeeee;
+}
+
+
+/* =====================================================
+   MAIN
+   ===================================================== */
+
+.main-container {
+
+    width: min(1160px, 92%);
+
+    margin: 0 auto;
+
+    padding: 42px 0 70px;
+}
+
+
+/* =====================================================
+   WELCOME
+   ===================================================== */
+
+.welcome {
+
+    padding-bottom: 30px;
+
+    margin-bottom: 36px;
+
+    border-bottom: 1px solid #292e33;
+}
+
+
+.eyebrow {
+
+    display: block;
+
+    margin-bottom: 6px;
+
+    color: #829ab8;
+
+    font-size: 9px;
+
+    font-weight: 600;
+
+    letter-spacing: 1.5px;
+}
+
+
+.welcome h1 {
+
+    color: #f1f3f4;
+
+    font-size: 34px;
+
+    font-weight: 600;
+
+    line-height: 1.15;
+
+    letter-spacing: -0.7px;
+}
+
+
+.welcome p {
+
+    max-width: 600px;
+
+    margin-top: 8px;
+
+    color: #858c93;
+
+    font-size: 13px;
+}
+
+
+/* =====================================================
+   SECTION
+   ===================================================== */
+
+.news-section {
+
+    margin-bottom: 55px;
+}
+
+
+.section-header {
+
+    display: flex;
+
+    align-items: flex-end;
+
+    justify-content: space-between;
+
+    margin-bottom: 18px;
+}
+
+
+.section-header h2 {
+
+    color: #eeeeee;
+
+    font-size: 21px;
+
+    font-weight: 600;
+}
+
+
+.section-header p {
+
+    margin-top: 3px;
+
+    color: #747b82;
+
+    font-size: 11px;
+}
+
+
+.article-count {
+
+    color: #6f767d;
+
+    font-size: 10px;
+}
+
+
+/* =====================================================
+   NEWS LIST
+   ===================================================== */
+
+.news-list {
+
+    display: grid;
+
+    grid-template-columns:
+        repeat(3, minmax(0, 1fr));
+
+    gap: 18px;
+}
+
+
+/* =====================================================
+   NEWS CARD
+   ===================================================== */
+
+.news-card {
+
+    min-width: 0;
+
+    display: flex;
+
+    flex-direction: column;
+
+    padding: 18px;
+
+    background: #181b1e;
+
+    border: 1px solid #2d3238;
+
+    border-radius: 10px;
+
+    transition:
+        transform .2s ease,
+        border-color .2s ease,
+        background .2s ease;
+}
+
+
+.news-card:hover {
+
+    transform: translateY(-3px);
+
+    background: #1b1e21;
+
+    border-color: #454c53;
+}
+
+
+/* =====================================================
+   CATEGORY
+   ===================================================== */
+
+.news-category {
+
+    width: fit-content;
+
+    margin-bottom: 10px;
+
+    padding: 3px 7px;
+
+    border-radius: 4px;
+
+    background: #25292d;
+
+    color: #9da5ac;
+
+    font-size: 8px;
+
+    font-weight: 600;
+
+    letter-spacing: .8px;
+
+    text-transform: uppercase;
+}
+
+
+/* =====================================================
+   TITLE
+   ===================================================== */
+
+.news-title {
+
+    margin-bottom: 9px;
+
+    color: #edf0f2;
+
+    font-size: 16px;
+
+    font-weight: 600;
+
+    line-height: 1.4;
+}
+
+
+.news-title a {
+
+    color: #edf0f2;
+
+    transition: color .15s ease;
+}
+
+
+.news-title a:hover {
+
+    color: #9bb9df;
+}
+
+
+/* =====================================================
+   DESCRIPTION
+   ===================================================== */
+
+.news-description {
+
+    display: -webkit-box;
+
+    overflow: hidden;
+
+    margin-bottom: 15px;
+
+    color: #92999f;
+
+    font-size: 12px;
+
+    line-height: 1.55;
+
+    -webkit-line-clamp: 4;
+
+    -webkit-box-orient: vertical;
+}
+
+
+/* =====================================================
+   META
+   ===================================================== */
+
+.news-meta {
+
+    display: flex;
+
+    flex-wrap: wrap;
+
+    align-items: center;
+
+    gap: 5px;
+
+    margin-top: auto;
+
+    color: #70777e;
+
+    font-size: 9px;
+
+    line-height: 1.4;
+}
+
+
+.publisher {
+
+    color: #899198;
+}
+
+
+.separator {
+
+    color: #4d5359;
+}
+
+
+/* =====================================================
+   READ STORY
+   ===================================================== */
+
+.read-link {
+
+    display: inline-block;
+
+    width: fit-content;
+
+    margin-top: 14px;
+
+    padding-top: 11px;
+
+    border-top: 1px solid #292e33;
+
+    color: #91afd3;
+
+    font-size: 10px;
+
+    font-weight: 500;
+}
+
+
+.read-link:hover {
+
+    color: #b0c8e5;
+}
+
+
+/* =====================================================
+   RECOMMENDATIONS
+   ===================================================== */
+
+.recommendation-list {
+
+    display: flex;
+
+    flex-direction: column;
+
+    gap: 12px;
+}
+
+
+.recommendation-card {
+
+    display: grid;
+
+    grid-template-columns: 38px 1fr;
+
+    gap: 15px;
+
+    padding: 17px 18px;
+
+    background: #181b1e;
+
+    border: 1px solid #2d3238;
+
+    border-radius: 9px;
+
+    transition:
+        background .2s ease,
+        border-color .2s ease;
+}
+
+
+.recommendation-card:hover {
+
+    background: #1b1e21;
+
+    border-color: #454c53;
+}
+
+
+.recommendation-number {
+
+    width: 30px;
+
+    height: 30px;
+
+    display: flex;
+
+    align-items: center;
+
+    justify-content: center;
+
+    border-radius: 50%;
+
+    background: #24282c;
+
+    color: #8e969d;
+
+    font-size: 11px;
+
+    font-weight: 600;
+}
+
+
+.recommendation-content {
+
+    min-width: 0;
+}
+
+
+.recommendation-content .news-category {
+
+    margin-bottom: 7px;
+}
+
+
+.recommendation-content h3 {
+
+    margin-bottom: 7px;
+
+    color: #eeeeee;
+
+    font-size: 15px;
+
+    font-weight: 600;
+
+    line-height: 1.4;
+}
+
+
+.recommendation-content h3 a {
+
+    color: #eeeeee;
+}
+
+
+.recommendation-content h3 a:hover {
+
+    color: #9bb9df;
+}
+
+
+.recommendation-content p {
+
+    display: -webkit-box;
+
+    overflow: hidden;
+
+    margin-bottom: 10px;
+
+    color: #8e959c;
+
+    font-size: 11.5px;
+
+    line-height: 1.5;
+
+    -webkit-line-clamp: 2;
+
+    -webkit-box-orient: vertical;
+}
+
+
+/* =====================================================
+   EMPTY STATE
+   ===================================================== */
+
+.empty-state {
+
+    padding: 45px 20px;
+
+    text-align: center;
+
+    background: #181b1e;
+
+    border: 1px solid #2d3238;
+
+    border-radius: 10px;
+}
+
+
+.empty-icon {
+
+    margin-bottom: 10px;
+
+    font-size: 27px;
+}
+
+
+.empty-state h3 {
+
+    margin-bottom: 5px;
+
+    color: #dfe2e5;
+
+    font-size: 16px;
+}
+
+
+.empty-state p {
+
+    color: #777e85;
+
+    font-size: 11px;
+}
+
+
+/* =====================================================
+   FOOTER
+   ===================================================== */
+
+.footer {
+
+    display: flex;
+
+    align-items: center;
+
+    justify-content: center;
+
+    gap: 12px;
+
+    padding: 22px;
+
+    border-top: 1px solid #292e33;
+
+    background: #151719;
+
+    color: #666e75;
+
+    font-size: 9px;
+}
+
+
+/* =====================================================
+   TABLET
+   ===================================================== */
+
+@media (max-width: 950px) {
+
+    .news-list {
+
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr));
+    }
+}
+
+
+/* =====================================================
+   MOBILE
+   ===================================================== */
+
+@media (max-width: 650px) {
+
+    .site-header {
+
+        height: auto;
+
+        min-height: 68px;
+
+        padding: 10px 16px;
+    }
+
+
+    .brand-name {
+
+        font-size: 21px;
+    }
+
+
+    .brand-subtitle {
+
+        display: none;
+    }
+
+
+    .header-right {
+
+        gap: 6px;
+    }
+
+
+    .weather-box {
+
+        min-width: 0;
+
+        padding: 6px 8px;
+    }
+
+
+    .weather-icon {
+
+        font-size: 20px;
+    }
+
+
+    .weather-condition {
+
+        display: none;
+    }
+
+
+    .logout-button {
+
+        padding: 7px 9px;
+    }
+
+
+    .main-container {
+
+        width: 92%;
+
+        padding-top: 30px;
+    }
+
+
+    .welcome h1 {
+
+        font-size: 28px;
+    }
+
+
+    .news-list {
+
+        grid-template-columns: 1fr;
+    }
+
+
+    .section-header {
+
+        align-items: flex-start;
+
+        gap: 10px;
+    }
+}
+
+
+/* =====================================================
+   VERY SMALL SCREEN
+   ===================================================== */
+
+@media (max-width: 430px) {
+
+    .weather-details {
+
+        display: none;
+    }
+
+
+    .footer {
+
+        flex-direction: column;
+
+        gap: 4px;
+    }
+}

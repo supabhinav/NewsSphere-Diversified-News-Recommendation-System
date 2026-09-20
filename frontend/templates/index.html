@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>NewsSphere</title>
+
+    <link
+        rel="stylesheet"
+        href="{{ url_for('static', filename='css/style.css') }}"
+    >
+</head>
+
+<body>
+
+<!-- =====================================================
+     HEADER
+     ===================================================== -->
+
+<header class="site-header">
+
+    <!-- LEFT : NEWS SPHERE -->
+
+    <div class="brand">
+
+        <div class="brand-name">
+            NewsSphere
+        </div>
+
+        <div class="brand-subtitle">
+            Personalized News
+        </div>
+
+    </div>
+
+
+    <!-- RIGHT : WEATHER + LOGOUT -->
+
+    <div class="header-right">
+
+        <div class="weather-box">
+
+            <div
+                class="weather-icon"
+                id="weatherIcon"
+            >
+                ☀️
+            </div>
+
+            <div class="weather-details">
+
+                <div
+                    class="weather-temperature"
+                    id="temperature"
+                >
+                    --°C
+                </div>
+
+                <div
+                    class="weather-condition"
+                    id="condition"
+                >
+                    Loading...
+                </div>
+
+                <div
+                    class="weather-location"
+                    id="location"
+                >
+                    Silchar
+                </div>
+
+            </div>
+
+        </div>
+
+
+        <a
+            href="{{ url_for('logout') }}"
+            class="logout-button"
+        >
+            Logout
+        </a>
+
+    </div>
+
+</header>
+
+
+<!-- =====================================================
+     MAIN
+     ===================================================== -->
+
+<main class="main-container">
+
+
+    <!-- =================================================
+         WELCOME
+         ================================================= -->
+
+    <section class="welcome">
+
+        <div>
+
+            <span class="eyebrow">
+                YOUR DAILY BRIEFING
+            </span>
+
+            <h1>
+                Stay informed.
+            </h1>
+
+            <p>
+                Discover the latest stories from multiple
+                trusted sources in one place.
+            </p>
+
+        </div>
+
+    </section>
+
+
+    <!-- =================================================
+         TOP STORIES
+         ================================================= -->
+
+    <section class="news-section">
+
+        <div class="section-header">
+
+            <div>
+
+                <h2>
+                    Top Stories
+                </h2>
+
+                <p>
+                    Latest news across different categories
+                </p>
+
+            </div>
+
+            <span class="article-count">
+
+                {% if news %}
+                    {{ news|length }} stories
+                {% else %}
+                    0 stories
+                {% endif %}
+
+            </span>
+
+        </div>
+
+
+        {% if news %}
+
+        <div class="news-list">
+
+            {% for article in news %}
+
+            <article class="news-card">
+
+
+                <!-- CATEGORY -->
+
+                <div class="news-category">
+
+                    {{ article.get(
+                        'Category',
+                        'NEWS'
+                    ) }}
+
+                </div>
+
+
+                <!-- TITLE -->
+
+                <h3 class="news-title">
+
+                    <a
+                        href="{{ url_for(
+                            'news_detail',
+                            news_id=article.get('News_ID')
+                        ) }}"
+                    >
+
+                        {{ article.get(
+                            'Title',
+                            'Untitled News'
+                        ) }}
+
+                    </a>
+
+                </h3>
+
+
+                <!-- DESCRIPTION -->
+
+                {% if article.get('Description') %}
+
+                <p class="news-description">
+
+                    {{ article.get(
+                        'Description'
+                    ) }}
+
+                </p>
+
+                {% endif %}
+
+
+                <!-- META -->
+
+                <div class="news-meta">
+
+                    <span class="publisher">
+
+                        {% set publisher =
+                            article.get('Publisher') %}
+
+                        {% if publisher is mapping %}
+
+                            {{ publisher.get(
+                                'title',
+                                'Unknown Publisher'
+                            ) }}
+
+                        {% else %}
+
+                            {{ publisher or
+                               'Unknown Publisher' }}
+
+                        {% endif %}
+
+                    </span>
+
+
+                    {% if article.get('Published_Date') %}
+
+                    <span class="separator">
+                        •
+                    </span>
+
+                    <span>
+
+                        {{ article.get(
+                            'Published_Date'
+                        ) }}
+
+                    </span>
+
+                    {% endif %}
+
+                </div>
+
+
+                <!-- READ BUTTON -->
+
+                <a
+                    href="{{ url_for(
+                        'news_detail',
+                        news_id=article.get('News_ID')
+                    ) }}"
+                    class="read-link"
+                >
+                    Read story →
+                </a>
+
+            </article>
+
+            {% endfor %}
+
+        </div>
+
+
+        {% else %}
+
+        <div class="empty-state">
+
+            <div class="empty-icon">
+                📰
+            </div>
+
+            <h3>
+                No news available
+            </h3>
+
+            <p>
+                We couldn't load the latest news right now.
+                Please try again later.
+            </p>
+
+        </div>
+
+        {% endif %}
+
+    </section>
+
+
+    <!-- =================================================
+         RECOMMENDATIONS
+         ================================================= -->
+
+    <section class="news-section">
+
+        <div class="section-header">
+
+            <div>
+
+                <h2>
+                    Recommended For You
+                </h2>
+
+                <p>
+                    Stories selected based on your reading activity
+                </p>
+
+            </div>
+
+        </div>
+
+
+        {% if recommendations %}
+
+        <div class="recommendation-list">
+
+            {% for article in recommendations %}
+
+            <article class="recommendation-card">
+
+
+                <div class="recommendation-number">
+
+                    {{ loop.index }}
+
+                </div>
+
+
+                <div class="recommendation-content">
+
+                    <div class="news-category">
+
+                        {{ article.get(
+                            'Category',
+                            'NEWS'
+                        ) }}
+
+                    </div>
+
+
+                    <h3>
+
+                        <a
+                            href="{{ url_for(
+                                'news_detail',
+                                news_id=article.get('News_ID')
+                            ) }}"
+                        >
+
+                            {{ article.get(
+                                'Title',
+                                'Untitled News'
+                            ) }}
+
+                        </a>
+
+                    </h3>
+
+
+                    {% if article.get('Description') %}
+
+                    <p>
+
+                        {{ article.get(
+                            'Description'
+                        ) }}
+
+                    </p>
+
+                    {% endif %}
+
+
+                    <div class="news-meta">
+
+                        {% set publisher =
+                            article.get('Publisher') %}
+
+                        <span class="publisher">
+
+                            {% if publisher is mapping %}
+
+                                {{ publisher.get(
+                                    'title',
+                                    'Unknown Publisher'
+                                ) }}
+
+                            {% else %}
+
+                                {{ publisher or
+                                   'Unknown Publisher' }}
+
+                            {% endif %}
+
+                        </span>
+
+
+                        {% if article.get('Published_Date') %}
+
+                        <span class="separator">
+                            •
+                        </span>
+
+                        <span>
+
+                            {{ article.get(
+                                'Published_Date'
+                            ) }}
+
+                        </span>
+
+                        {% endif %}
+
+                    </div>
+
+                </div>
+
+            </article>
+
+            {% endfor %}
+
+        </div>
+
+
+        {% else %}
+
+        <div class="empty-state">
+
+            <div class="empty-icon">
+                ✨
+            </div>
+
+            <h3>
+                No recommendations yet
+            </h3>
+
+            <p>
+                Read a few stories and your personalized
+                recommendations will appear here.
+            </p>
+
+        </div>
+
+        {% endif %}
+
+    </section>
+
+</main>
+
+
+<!-- =====================================================
+     FOOTER
+     ===================================================== -->
+
+<footer class="footer">
+
+    <span>
+        NewsSphere
+    </span>
+
+    <span>
+        Personalized News Recommendation System
+    </span>
+
+</footer>
+
+
+<!-- =====================================================
+     WEATHER SCRIPT
+     ===================================================== -->
+
+<script>
+
+async function loadWeather() {
+
+    const temperature =
+        document.getElementById("temperature");
+
+    const condition =
+        document.getElementById("condition");
+
+    const location =
+        document.getElementById("location");
+
+    const icon =
+        document.getElementById("weatherIcon");
+
+
+    /*
+     * Silchar coordinates.
+     *
+     * We intentionally don't use browser
+     * geolocation, so the weather works even
+     * when location permission is disabled.
+     */
+
+    const latitude = 24.8333;
+    const longitude = 92.7789;
+
+
+    function getWeatherInfo(code) {
+
+        if (code === 0) {
+            return ["Clear", "☀️"];
+        }
+
+        if (code === 1 || code === 2) {
+            return ["Partly cloudy", "🌤️"];
+        }
+
+        if (code === 3) {
+            return ["Cloudy", "☁️"];
+        }
+
+        if (code === 45 || code === 48) {
+            return ["Foggy", "🌫️"];
+        }
+
+        if (code >= 51 && code <= 67) {
+            return ["Rain", "🌧️"];
+        }
+
+        if (code >= 71 && code <= 77) {
+            return ["Snow", "❄️"];
+        }
+
+        if (code >= 80 && code <= 82) {
+            return ["Rain showers", "🌦️"];
+        }
+
+        if (code >= 95 && code <= 99) {
+            return ["Thunderstorm", "⛈️"];
+        }
+
+        return ["Weather", "🌤️"];
+    }
+
+
+    try {
+
+        const response = await fetch(
+            `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,weather_code&timezone=Asia%2FKolkata`
+        );
+
+
+        if (!response.ok) {
+            throw new Error(
+                "Weather request failed"
+            );
+        }
+
+
+        const data =
+            await response.json();
+
+
+        const current =
+            data.current;
+
+
+        const weather =
+            getWeatherInfo(
+                current.weather_code
+            );
+
+
+        temperature.textContent =
+            Math.round(
+                current.temperature_2m
+            ) + "°C";
+
+
+        condition.textContent =
+            weather[0];
+
+
+        icon.textContent =
+            weather[1];
+
+
+        location.textContent =
+            "Silchar";
+
+    }
+
+    catch (error) {
+
+        console.error(
+            "Weather error:",
+            error
+        );
+
+
+        temperature.textContent =
+            "--°C";
+
+
+        condition.textContent =
+            "Weather unavailable";
+
+
+        location.textContent =
+            "Silchar";
+
+    }
+
+}
+
+
+loadWeather();
+
+</script>
+
+</body>
+
+</html>

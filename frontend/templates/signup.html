@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>NewsSphere - Sign Up</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+        body {
+            background: #0b0d0f;
+            color: #f5f5f5;
+            font-family: Arial, sans-serif;
+        }
+
+        .card {
+            background: #181b1f;
+            border: 1px solid #30343a;
+        }
+
+        input {
+            background: #0d0f12 !important;
+            border: 1px solid #363b42 !important;
+            color: #f5f5f5 !important;
+        }
+
+        input:focus {
+            border-color: #777 !important;
+            outline: none;
+        }
+
+        input::placeholder {
+            color: #687080;
+        }
+
+        .signup-btn {
+            background: #e5e7eb;
+            color: #08090a;
+        }
+
+        .signup-btn:hover {
+            background: #ffffff;
+        }
+
+        .link {
+            color: #9ca3af;
+        }
+
+        .link:hover {
+            color: #ffffff;
+        }
+    </style>
+</head>
+
+<body class="min-h-screen flex items-center justify-center">
+
+    <div class="w-full max-w-md px-6">
+
+        <!-- Logo -->
+        <div class="text-center mb-8">
+
+            <div class="mx-auto mb-5 w-16 h-16 rounded-full
+                        border border-gray-500 flex items-center justify-center">
+
+                <span class="text-2xl font-bold">N</span>
+
+            </div>
+
+            <h1 class="text-5xl font-bold tracking-tight">
+                NewsSphere
+            </h1>
+
+            <p class="mt-4 text-gray-400">
+                Create your account
+            </p>
+
+        </div>
+
+
+        <!-- Signup Card -->
+        <div class="card rounded-2xl p-7 shadow-2xl">
+
+            <h2 class="text-2xl text-center mb-7">
+                Create Your Account
+            </h2>
+
+
+            <!-- Flash Messages -->
+            {% with messages = get_flashed_messages() %}
+                {% if messages %}
+
+                    <div class="mb-5">
+
+                        {% for message in messages %}
+
+                            <div class="bg-red-900/30 border border-red-700
+                                        text-red-300 rounded-lg p-3 text-sm">
+
+                                {{ message }}
+
+                            </div>
+
+                        {% endfor %}
+
+                    </div>
+
+                {% endif %}
+            {% endwith %}
+
+
+            <!-- Signup Form -->
+            <form method="POST" action="{{ url_for('signup') }}">
+
+                <!-- Username -->
+                <div class="mb-5">
+
+                    <label
+                        for="user_id"
+                        class="block text-sm font-semibold mb-2">
+
+                        Username
+
+                    </label>
+
+                    <input
+                        type="text"
+                        id="user_id"
+                        name="user_id"
+                        placeholder="Enter your username"
+                        required
+                        autocomplete="username"
+                        class="w-full px-4 py-3 rounded-lg"
+                    >
+
+                </div>
+
+
+                <!-- Password -->
+                <div class="mb-5">
+
+                    <label
+                        for="password"
+                        class="block text-sm font-semibold mb-2">
+
+                        Password
+
+                    </label>
+
+                    <input
+                        type="password"
+                        id="password"
+                        name="password"
+                        placeholder="Enter your password"
+                        required
+                        minlength="4"
+                        autocomplete="new-password"
+                        class="w-full px-4 py-3 rounded-lg"
+                    >
+
+                </div>
+
+
+                <!-- Confirm Password -->
+                <div class="mb-6">
+
+                    <label
+                        for="confirm_password"
+                        class="block text-sm font-semibold mb-2">
+
+                        Confirm Password
+
+                    </label>
+
+                    <input
+                        type="password"
+                        id="confirm_password"
+                        name="confirm_password"
+                        placeholder="Confirm your password"
+                        required
+                        minlength="4"
+                        autocomplete="new-password"
+                        class="w-full px-4 py-3 rounded-lg"
+                    >
+
+                </div>
+
+
+                <!-- Signup Button -->
+                <button
+                    type="submit"
+                    class="signup-btn w-full py-3 rounded-lg
+                           font-semibold transition">
+
+                    Create Account
+
+                </button>
+
+            </form>
+
+
+            <!-- Login Link -->
+            <div class="text-center mt-6 text-sm text-gray-400">
+
+                Already have an account?
+
+                <a
+                    href="{{ url_for('login') }}"
+                    class="link underline ml-1">
+
+                    Log In
+
+                </a>
+
+            </div>
+
+        </div>
+
+
+        <!-- Footer Text -->
+        <p class="text-center text-gray-600 text-sm mt-7">
+
+            Personalized News. Broader Perspectives.
+
+        </p>
+
+    </div>
+
+</body>
+</html>

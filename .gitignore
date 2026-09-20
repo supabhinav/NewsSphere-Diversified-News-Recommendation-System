@@ -1,0 +1,8 @@
+venv/
+venv_old/
+node_modules/
+__pycache__/
+*.pyc
+.env
+data/users.json
+data/processed_data/news_embeddings_backup.pkl

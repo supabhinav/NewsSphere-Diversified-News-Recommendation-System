@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+    <meta charset="UTF-8">
+
+    <meta name="viewport"
+          content="width=device-width, initial-scale=1.0">
+
+    <title>
+        {{ article.get('Title', 'NewsSphere') }}
+    </title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+
+    <style>
+
+        /* =====================================================
+           NEWS DETAIL PAGE
+        ===================================================== */
+
+        .news-detail-page {
+            min-height: calc(100vh - 90px);
+            padding: 45px 24px 70px;
+        }
+
+
+        .news-detail-container {
+            width: 100%;
+            max-width: 1000px;
+            margin: 0 auto;
+        }
+
+
+        /* =====================================================
+           BACK BUTTON
+        ===================================================== */
+
+        .detail-back {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+
+            color: #9ca3af;
+            text-decoration: none;
+
+            font-size: 14px;
+            font-weight: 500;
+
+            margin-bottom: 25px;
+
+            transition: color 0.25s ease;
+        }
+
+
+        .detail-back:hover {
+            color: #ffffff;
+        }
+
+
+        /* =====================================================
+           ARTICLE CARD
+        ===================================================== */
+
+        .news-detail-card {
+            background: #171a1f;
+
+            border: 1px solid #2a2f35;
+
+            border-radius: 18px;
+
+            overflow: hidden;
+
+            box-shadow:
+                0 20px 60px rgba(0, 0, 0, 0.35);
+        }
+
+
+        /* =====================================================
+           ARTICLE IMAGE
+        ===================================================== */
+
+        .detail-image-wrapper {
+            width: 100%;
+            height: 430px;
+
+            background:
+                linear-gradient(
+                    135deg,
+                    #20242a,
+                    #101215
+                );
+
+            overflow: hidden;
+        }
+
+
+        .detail-image-wrapper img {
+            width: 100%;
+            height: 100%;
+
+            object-fit: cover;
+
+            display: block;
+        }
+
+
+        .detail-image-fallback {
+            width: 100%;
+            height: 100%;
+
+            display: flex;
+
+            align-items: center;
+            justify-content: center;
+
+            color: #6b7280;
+
+            font-size: 50px;
+            font-weight: 700;
+
+            letter-spacing: 4px;
+        }
+
+
+        /* =====================================================
+           ARTICLE CONTENT
+        ===================================================== */
+
+        .news-detail-content {
+            padding: 38px 42px 42px;
+        }
+
+
+        /* =====================================================
+           CATEGORY
+        ===================================================== */
+
+        .detail-category {
+            display: inline-flex;
+
+            padding: 6px 13px;
+
+            border-radius: 999px;
+
+            background: rgba(59, 130, 246, 0.13);
+
+            color: #60a5fa;
+
+            font-size: 12px;
+            font-weight: 700;
+
+            text-transform: uppercase;
+
+            letter-spacing: 0.5px;
+
+            margin-bottom: 16px;
+        }
+
+
+        /* =====================================================
+           TITLE
+        ===================================================== */
+
+        .detail-title {
+            margin: 0 0 18px;
+
+            color: #f5f5f5;
+
+            font-size: clamp(
+                30px,
+                4vw,
+                46px
+            );
+
+            line-height: 1.15;
+
+            font-weight: 700;
+
+            letter-spacing: -0.5px;
+        }
+
+
+        /* =====================================================
+           META
+        ===================================================== */
+
+        .detail-meta {
+            display: flex;
+
+            align-items: center;
+
+            flex-wrap: wrap;
+
+            gap: 9px;
+
+            color: #8b929c;
+
+            font-size: 14px;
+
+            padding-bottom: 28px;
+
+            border-bottom: 1px solid #292e34;
+        }
+
+
+        .detail-publisher {
+            color: #c5cad1;
+            font-weight: 500;
+        }
+
+
+        .detail-date {
+            color: #7d858f;
+        }
+
+
+        .detail-dot {
+            color: #555d67;
+        }
+
+
+        /* =====================================================
+           DESCRIPTION
+        ===================================================== */
+
+        .detail-description {
+            margin-top: 30px;
+
+            color: #c9ced4;
+
+            font-size: 18px;
+
+            line-height: 1.8;
+        }
+
+
+        /* =====================================================
+           SOURCE SECTION
+        ===================================================== */
+
+        .detail-source {
+            margin-top: 35px;
+
+            padding: 22px;
+
+            background: #101215;
+
+            border: 1px solid #292e34;
+
+            border-radius: 12px;
+        }
+
+
+        .detail-source-label {
+            margin: 0 0 15px;
+
+            color: #8b929c;
+
+            font-size: 14px;
+        }
+
+
+        .original-article-button {
+            display: inline-flex;
+
+            align-items: center;
+
+            gap: 8px;
+
+            padding: 11px 18px;
+
+            border-radius: 8px;
+
+            background: #e5e7eb;
+
+            color: #111315;
+
+            text-decoration: none;
+
+            font-size: 14px;
+
+            font-weight: 600;
+
+            transition:
+                background 0.25s ease,
+                transform 0.25s ease;
+        }
+
+
+        .original-article-button:hover {
+            background: #ffffff;
+
+            transform: translateY(-1px);
+        }
+
+
+        /* =====================================================
+           BOTTOM NAVIGATION
+        ===================================================== */
+
+        .detail-bottom {
+            display: flex;
+
+            justify-content: space-between;
+
+            align-items: center;
+
+            margin-top: 28px;
+
+            padding-top: 25px;
+
+            border-top: 1px solid #292e34;
+        }
+
+
+        .back-home-button {
+            display: inline-flex;
+
+            align-items: center;
+
+            gap: 8px;
+
+            color: #aeb5bd;
+
+            text-decoration: none;
+
+            font-size: 14px;
+
+            font-weight: 500;
+
+            transition: color 0.25s ease;
+        }
+
+
+        .back-home-button:hover {
+            color: #ffffff;
+        }
+
+
+        /* =====================================================
+           RESPONSIVE
+        ===================================================== */
+
+        @media (max-width: 700px) {
+
+            .news-detail-page {
+                padding: 25px 15px 50px;
+            }
+
+
+            .detail-image-wrapper {
+                height: 260px;
+            }
+
+
+            .news-detail-content {
+                padding: 28px 22px 30px;
+            }
+
+
+            .detail-title {
+                font-size: 30px;
+            }
+
+
+            .detail-description {
+                font-size: 16px;
+            }
+
+
+            .detail-bottom {
+                align-items: flex-start;
+            }
+
+        }
+
+    </style>
+
+</head>
+
+
+<body>
+
+
+<!-- =====================================================
+     HEADER
+===================================================== -->
+
+<header class="top-header">
+
+    <div class="brand">
+
+        <div class="brand-name">
+            News<span>Sphere</span>
+        </div>
+
+        <div class="brand-subtitle">
+            Personalized News Recommendation
+        </div>
+
+    </div>
+
+
+    <div class="header-right">
+
+        <a href="{{ url_for('home') }}"
+           class="logout-button">
+
+            ← Home
+
+        </a>
+
+
+        <div class="header-divider"></div>
+
+
+        <a href="{{ url_for('logout') }}"
+           class="logout-button">
+
+            Logout
+
+        </a>
+
+    </div>
+
+</header>
+
+
+
+<!-- =====================================================
+     ARTICLE PAGE
+===================================================== -->
+
+<main class="news-detail-page">
+
+    <div class="news-detail-container">
+
+
+        <!-- BACK -->
+
+        <a href="{{ url_for('home') }}"
+           class="detail-back">
+
+            ← Back to news
+
+        </a>
+
+
+
+        <!-- ARTICLE CARD -->
+
+        <article class="news-detail-card">
+
+
+            <!-- =================================================
+                 IMAGE
+            ================================================== -->
+
+            {% set image =
+                article.get('Image')
+                or article.get('image_url')
+                or article.get('Image_URL')
+            %}
+
+
+            {% if image %}
+
+                <div class="detail-image-wrapper">
+
+                    <img
+                        src="{{ image }}"
+                        alt="{{ article.get('Title', 'News') }}"
+                        onerror="
+                            this.style.display='none';
+                            this.nextElementSibling.style.display='flex';
+                        "
+                    >
+
+                    <div
+                        class="detail-image-fallback"
+                        style="display:none;"
+                    >
+                        NEWS
+                    </div>
+
+                </div>
+
+            {% else %}
+
+                <div class="detail-image-wrapper">
+
+                    <div class="detail-image-fallback">
+                        NEWS
+                    </div>
+
+                </div>
+
+            {% endif %}
+
+
+
+            <!-- =================================================
+                 CONTENT
+            ================================================== -->
+
+            <div class="news-detail-content">
+
+
+                <!-- CATEGORY -->
+
+                {% if article.get('Category') %}
+
+                    <div class="detail-category">
+
+                        {{ article.get('Category') }}
+
+                    </div>
+
+                {% endif %}
+
+
+
+                <!-- TITLE -->
+
+                <h1 class="detail-title">
+
+                    {{ article.get(
+                        'Title',
+                        'Untitled News'
+                    ) }}
+
+                </h1>
+
+
+
+                <!-- =================================================
+                     PUBLISHER + DATE
+                ================================================== -->
+
+                <div class="detail-meta">
+
+                    {% set publisher =
+                        article.get('Publisher')
+                    %}
+
+
+                    <span class="detail-publisher">
+
+                        {% if publisher is mapping %}
+
+                            {{ publisher.get(
+                                'title',
+                                'Unknown Publisher'
+                            ) }}
+
+                        {% else %}
+
+                            {{ publisher
+                                or 'Unknown Publisher' }}
+
+                        {% endif %}
+
+                    </span>
+
+
+                    {% if article.get('Published_Date') %}
+
+                        <span class="detail-dot">
+                            •
+                        </span>
+
+                        <span class="detail-date">
+
+                            {{ article.get(
+                                'Published_Date'
+                            ) }}
+
+                        </span>
+
+                    {% endif %}
+
+                </div>
+
+
+
+                <!-- =================================================
+                     DESCRIPTION
+                ================================================== -->
+
+                {% if article.get('Description') %}
+
+                    <div class="detail-description">
+
+                        {{ article.get('Description') }}
+
+                    </div>
+
+                {% endif %}
+
+
+
+                <!-- =================================================
+                     ORIGINAL SOURCE
+                ================================================== -->
+
+                {% if article.get('URL') %}
+
+                    <div class="detail-source">
+
+                        <p class="detail-source-label">
+
+                            Read the complete story from
+                            the original publisher.
+
+                        </p>
+
+
+                        <a
+                            href="{{ article.get('URL') }}"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="original-article-button"
+                        >
+
+                            Read Original Article
+
+                            <span>↗</span>
+
+                        </a>
+
+                    </div>
+
+                {% endif %}
+
+
+
+                <!-- =================================================
+                     BOTTOM
+                ================================================== -->
+
+                <div class="detail-bottom">
+
+                    <a
+                        href="{{ url_for('home') }}"
+                        class="back-home-button"
+                    >
+
+                        ← Back to NewsSphere
+
+                    </a>
+
+                </div>
+
+
+            </div>
+
+        </article>
+
+    </div>
+
+</main>
+
+
+
+<!-- =====================================================
+     FOOTER
+===================================================== -->
+
+<footer class="footer">
+
+    © 2026 NewsSphere
+
+</footer>
+
+
+</body>
+
+</html>
