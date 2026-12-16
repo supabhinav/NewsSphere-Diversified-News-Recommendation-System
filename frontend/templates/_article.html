@@ -1,0 +1,25 @@
+{% macro art(article) %}
+{% set name = article|illustration %}
+<svg class="art art-{{ name }}" aria-hidden="true" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice">
+    <use href="{{ url_for('static', filename='images/categories.svg') }}#{{ name }}"></use>
+</svg>
+{% endmacro %}
+
+{% macro meta(article) %}
+<p class="meta">
+    {% if article.Publisher %}<span>{{ article.Publisher }}</span>{% endif %}
+    {% if article.Published_Date %}<time>{{ article.Published_Date|short_date }}</time>{% endif %}
+</p>
+{% endmacro %}
+
+{% macro card(article, variant='') %}
+<article class="card {{ variant }}">
+    {{ art(article) }}
+    <div class="card-text">
+        <p class="category">{{ (article.Category or 'News')|title }}</p>
+        <h3><a href="{{ url_for('news_detail', news_id=article.News_ID) }}">{{ article|headline }}</a></h3>
+        {% if article|summary %}<p class="summary">{{ article|summary }}</p>{% endif %}
+        {{ meta(article) }}
+    </div>
+</article>
+{% endmacro %}

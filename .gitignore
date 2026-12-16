@@ -6,3 +6,6 @@ __pycache__/
 .env
 data/users.json
 data/processed_data/news_embeddings_backup.pkl
+data/newsphere.db*
+data/.secret_key
+data/**/*.tmp

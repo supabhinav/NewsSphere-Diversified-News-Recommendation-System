@@ -1,4 +1,3 @@
-import os
 import hashlib
 import logging
 
@@ -11,27 +10,6 @@ from gnews import GNews
 # =========================================================
 
 logger = logging.getLogger(__name__)
-
-
-# =========================================================
-# BASE DIRECTORY
-# =========================================================
-
-BASE_DIR = os.path.dirname(
-    os.path.abspath(__file__)
-)
-
-
-# =========================================================
-# LIVE NEWS FILE
-# =========================================================
-
-LIVE_NEWS_PATH = os.path.join(
-    BASE_DIR,
-    "..",
-    "data",
-    "live_news.csv"
-)
 
 
 # =========================================================
@@ -288,23 +266,6 @@ def fetch_live_news(
         )
 
 
-        if os.path.exists(
-            LIVE_NEWS_PATH
-        ):
-
-            try:
-
-                return pd.read_csv(
-                    LIVE_NEWS_PATH
-                )
-
-            except Exception as e:
-
-                logger.error(
-                    f"Error reading cached news: {e}"
-                )
-
-
         return pd.DataFrame()
 
 
@@ -352,84 +313,4 @@ def fetch_live_news(
         keep="first"
     )
 
-
-    # =====================================================
-    # CREATE DATA DIRECTORY
-    # =====================================================
-
-    os.makedirs(
-        os.path.dirname(
-            LIVE_NEWS_PATH
-        ),
-        exist_ok=True
-    )
-
-
-    # =====================================================
-    # SAVE NEWS
-    # =====================================================
-
-    try:
-
-        df.to_csv(
-            LIVE_NEWS_PATH,
-            index=False
-        )
-
-        logger.info(
-            f"Saved {len(df)} articles to "
-            f"{LIVE_NEWS_PATH}"
-        )
-
-    except Exception as e:
-
-        logger.error(
-            f"Error saving live news: {e}"
-        )
-
-
-    # =====================================================
-    # RESULT
-    # =====================================================
-
-    print(
-        f"Fetched {len(df)} live news articles."
-    )
-
-
-    return df
-
-
-# =========================================================
-# GET CACHED LIVE NEWS
-# =========================================================
-
-def get_live_news():
-
-    if not os.path.exists(
-        LIVE_NEWS_PATH
-    ):
-
-        return pd.DataFrame()
-
-
-    try:
-
-        df = pd.read_csv(
-            LIVE_NEWS_PATH
-        )
-
-
-        if not df.empty:
-
-            return df
-
-
-    except Exception as e:
-
-        logger.error(
-            f"Error reading live news: {e}"
-        )
-
-
-    return pd.DataFrame()
+    return df.reset_index(drop=True)

@@ -1,229 +1,145 @@
-import pickle
 import numpy as np
-from tqdm import tqdm
 
-from .content_based import (
-    content_based_recommendations,
-    load_combined_embeddings
-)
-from .collaborative import collaborative_recommendations
 from .diversity_ReRank import diversity_re_rank
 
 
-def create_user_profiles(
-    filtered_behaviour_data,
-    news_embeddings_path
-):
-    with open(news_embeddings_path, "rb") as f:
-        embedding_data = pickle.load(f)
+# Chosen on validation data, see results/tuning.md.
+ALPHA = 0.8
+LAMBDA_DIV = 0.2
 
-    news_id_to_embedding = dict(
-        zip(
-            embedding_data["news_ids"],
-            embedding_data["embeddings"]
-        )
-    )
 
-    embeddings = np.asarray(
-        embedding_data["embeddings"],
-        dtype=np.float32
-    )
+def min_max(values):
+    """
+    Rescale to 0-1 so that different scores can be added together.
+    """
 
-    if len(embeddings) == 0:
-        return {}
+    values = np.asarray(values, dtype=np.float64)
+    spread = values.max() - values.min()
 
-    embedding_dimension = embeddings.shape[1]
-    user_profiles = {}
+    if spread <= 0:
+        return np.zeros_like(values)
 
-    for _, row in tqdm(
-        filtered_behaviour_data.iterrows(),
-        total=filtered_behaviour_data.shape[0],
-        desc="Creating User Profiles"
-    ):
-        user_id = row["user_id"]
-        news_history = row["Train_History"]
+    return (values - values.min()) / spread
 
-        if isinstance(news_history, str):
-            try:
-                news_history = eval(news_history)
-            except Exception:
-                news_history = []
 
-        if not isinstance(news_history, list):
-            news_history = []
-
-        history_embeddings = [
-            news_id_to_embedding[news_id]
-            for news_id in news_history
-            if news_id in news_id_to_embedding
-        ]
-
-        if history_embeddings:
-            user_profiles[user_id] = np.mean(
-                np.asarray(
-                    history_embeddings,
-                    dtype=np.float32
-                ),
-                axis=0
-            )
-        else:
-            user_profiles[user_id] = np.zeros(
-                embedding_dimension,
-                dtype=np.float32
-            )
-
-    return user_profiles
+def top_items(scores, count):
+    return sorted(
+        scores,
+        key=lambda item: item[1],
+        reverse=True
+    )[:count]
 
 
 def hybrid_recommendations(
-    behavior_data,
-    filtered_data,
-    user_profiles,
-    news_embeddings_path,
-    live_embeddings_path,
-    similar_users_path,
+    profile,
+    seen,
+    collaborative_scores,
+    indexes,
     top_k=10,
-    alpha=0.5
+    alpha=ALPHA,
+    lambda_div=LAMBDA_DIV
 ):
-    alpha = max(
-        0.0,
-        min(1.0, alpha)
-    )
+    """
+    Recommend unread articles to one user.
 
-    top_k = max(
-        1,
-        int(top_k)
-    )
+    Args:
+        profile (np.ndarray or None): User embedding.
+        seen (set): News IDs the user has already read.
+        collaborative_scores (dict): news_id -> collaborative score.
+        indexes (list): ArticleIndex objects (historical, live).
+        top_k (int): Number of recommendations.
+        alpha (float): Weight of the collaborative score.
+        lambda_div (float): Weight of diversity in the re-ranking.
 
-    # ----------------------------------------
-    # Load similar users
-    # ----------------------------------------
+    Returns:
+        list: [(news_id, hybrid score), ...].
+    """
 
-    with open(
-        similar_users_path,
-        "rb"
-    ) as f:
-        similar_users = pickle.load(f)
+    alpha = max(0.0, min(1.0, alpha))
+    top_k = max(1, int(top_k))
+    pool_size = top_k * 2
 
-    selected_user = {
-        user_id: similar_users[user_id]
-        for user_id in filtered_data["user_id"]
-        if user_id in similar_users
-    }
+    # Only articles that can actually be displayed have an index entry.
+    vectors = {}
 
-    selected_user_profile = {
-        user_id: user_profiles[user_id]
-        for user_id in filtered_data["user_id"]
-        if user_id in user_profiles
-    }
+    def add_candidates(news_ids):
+        for news_id in news_ids:
+            for index in indexes:
+                if news_id in index:
+                    vectors[news_id] = index.vector(news_id)
+                    break
 
-    # ----------------------------------------
-    # Collaborative filtering
-    #
-    # This remains based on historical
-    # user behaviour.
-    # ----------------------------------------
+    has_profile = profile is not None and np.any(profile)
 
-    cf_recs = collaborative_recommendations(
-        selected_user,
-        behavior_data,
-        news_embeddings_path,
-        user_profiles,
-        top_k=max(
-            20,
-            top_k * 2
+    if has_profile:
+        unit_profile = profile / np.linalg.norm(profile)
+
+        content = [
+            item
+            for index in indexes
+            for item in index.search(profile, pool_size, seen)
+        ]
+        add_candidates(
+            news_id
+            for news_id, _ in top_items(content, pool_size)
         )
-    )
 
-    # ----------------------------------------
-    # Content-based filtering
-    #
-    # This now uses BOTH historical
-    # and live news embeddings.
-    # ----------------------------------------
+    # Many articles share the same collaborative score, so ties are
+    # broken by content similarity.
+    collaborative = []
 
-    cb_recs = content_based_recommendations(
-        news_embeddings_path,
-        live_embeddings_path,
-        selected_user_profile,
-        top_k=top_k * 2
-    )
+    for news_id, score in collaborative_scores.items():
+        if news_id in seen:
+            continue
 
-    # ----------------------------------------
-    # Combine CF + CB
-    # ----------------------------------------
-
-    hybrid_recs = {}
-
-    for user_id in selected_user_profile.keys():
-
-        combined_scores = {}
-
-        # Collaborative score
-        for news_id, score in cf_recs.get(
-            user_id,
-            []
-        ):
-            combined_scores[news_id] = (
-                alpha * float(score)
-            )
-
-        # Content-based score
-        for news_id, score in cb_recs.get(
-            user_id,
-            []
-        ):
-            combined_scores[news_id] = (
-                combined_scores.get(
-                    news_id,
-                    0.0
+        for index in indexes:
+            if news_id in index:
+                similarity = (
+                    float(index.vector(news_id) @ unit_profile)
+                    if has_profile
+                    else 0.0
                 )
-                + (
-                    (1 - alpha)
-                    * float(score)
-                )
-            )
+                collaborative.append((news_id, (score, similarity)))
+                break
 
-        sorted_recommendations = sorted(
-            combined_scores.items(),
-            key=lambda x: x[1],
-            reverse=True
-        )
-
-        hybrid_recs[user_id] = (
-            sorted_recommendations[
-                :top_k * 2
-            ]
-        )
-
-    # ----------------------------------------
-    # Load combined embeddings for diversity
-    # ----------------------------------------
-
-    (
-        combined_news_ids,
-        combined_news_embeddings
-    ) = load_combined_embeddings(
-        news_embeddings_path,
-        live_embeddings_path
+    add_candidates(
+        news_id
+        for news_id, _ in top_items(collaborative, pool_size)
     )
 
-    combined_embeddings = dict(
-        zip(
-            combined_news_ids,
-            combined_news_embeddings
-        )
+    if not vectors:
+        return []
+
+    # Every candidate gets both scores, whichever method proposed it.
+    news_ids = list(vectors)
+
+    collaborative_part = min_max([
+        collaborative_scores.get(news_id, 0.0)
+        for news_id in news_ids
+    ])
+
+    content_part = (
+        min_max([
+            vectors[news_id] @ unit_profile
+            for news_id in news_ids
+        ])
+        if has_profile
+        else np.zeros(len(news_ids))
     )
 
-    # ----------------------------------------
-    # Diversity re-ranking
-    # ----------------------------------------
+    combined = alpha * collaborative_part + (1 - alpha) * content_part
 
-    hybrid_recs = diversity_re_rank(
-        hybrid_recs,
-        combined_embeddings,
+    ranked = top_items(
+        [
+            (news_id, float(score))
+            for news_id, score in zip(news_ids, combined)
+        ],
+        pool_size
+    )
+
+    return diversity_re_rank(
+        ranked,
+        vectors,
         top_k=top_k,
-        lambda_div=0.5
+        lambda_div=lambda_div
     )
-
-    return hybrid_recs

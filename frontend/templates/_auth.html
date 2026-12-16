@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block body %}
+<main class="auth">
+    <div class="auth-panel">
+        <p class="brand">NewsSphere</p>
+        <h1>{% block heading %}{% endblock %}</h1>
+
+        {% for message in get_flashed_messages() %}
+        <p class="notice" role="status">{{ message }}</p>
+        {% endfor %}
+
+        {% block form %}{% endblock %}
+    </div>
+
+    <div class="auth-art" aria-hidden="true">
+        {% for name in ['world', 'technology', 'sports', 'health', 'business', 'travel'] %}
+        <svg class="art art-{{ name }}" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice">
+            <use href="{{ url_for('static', filename='images/categories.svg') }}#{{ name }}"></use>
+        </svg>
+        {% endfor %}
+    </div>
+</main>
+{% endblock %}

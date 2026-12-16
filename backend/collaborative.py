@@ -1,125 +1,125 @@
 import numpy as np
-import pandas as pd
-from sklearn.metrics.pairwise import cosine_similarity
-from tqdm import tqdm
-import ast
-# similar_users_path='data/processed_data/similar_users_faiss.pkl'
+from scipy.sparse import csr_matrix
 
 
+# Chosen on validation data, see results/tuning.md.
+N_NEIGHBOURS = 300
 
-import numpy as np
-import pandas as pd
-from tqdm import tqdm
-from sklearn.metrics.pairwise import cosine_similarity
-import pickle
-from collections import Counter
 
-def collaborative_recommendations(similar_users, behavior_data, news_embeddings_path, user_profiles, top_k=30):
+class CollaborativeModel:
     """
-    Generate recommendations for each user based on similar users' history,
-    with scores based on cosine similarity with the user's profile.
+    User-based collaborative filtering on a binary user x article matrix.
 
-    Args:
-        similar_users (dict): User similarity dictionary (user_id -> [(similar_user_id, similarity_score), ...]).
-        behavior_data (pd.DataFrame): DataFrame containing 'user_id', 'Train_History', and 'Test_History'.
-        news_embeddings_path (str): Path to the pickle file containing news embeddings.
-        user_profiles_path (str): Path to the pickle file containing user profiles.
-        top_k (int): Number of recommendations to generate for each user.
-
-    Returns:
-        recommendations (dict): Dictionary mapping user_id -> [(news_id, score), ...].
+    Neighbours are the users whose reading history overlaps most with the
+    target history (cosine similarity of the binary vectors). They are
+    computed from the history passed in, so this also works for new users
+    and takes the latest clicks into account.
     """
-    # Load news embeddings and user profiles
-    with open(news_embeddings_path, "rb") as f:
-        news_embeddings_data = pickle.load(f)
-    news_embeddings = dict(zip(news_embeddings_data["news_ids"], news_embeddings_data["embeddings"]))
 
-    # with open(user_profiles_path, "rb") as f:
-    #     user_profiles = pickle.load(f)
+    def __init__(self, histories):
+        """
+        Args:
+            histories (dict): user_id -> iterable of unique news IDs.
+        """
 
-    # Convert behavior_data to a dictionary for faster access
-    user_train_history = behavior_data.set_index('user_id')['Train_History'].to_dict()
+        self.user_rows = {}
+        self.news_columns = {}
+        self.news_ids = []
 
-    recommendations = {}
+        indices = []
+        indptr = [0]
 
-    for user_id, similar_user_list in tqdm(similar_users.items(), desc="Collaborative Filtering"):
-        # Get the current user's train history and profile
-        current_user_seen = user_train_history.get(user_id, [])
-        user_profile = user_profiles.get(user_id, None)
+        for user_id, history in histories.items():
+            self.user_rows[user_id] = len(self.user_rows)
 
-        if user_profile is None:
-            continue  # Skip if no profile exists for the user
+            for news_id in history:
+                column = self.news_columns.get(news_id)
 
-        # Gather all news IDs from similar users' train history
-        similar_users_news = []
-        for similar_user_id, _ in similar_user_list:
-            similar_users_news += ast.literal_eval(user_train_history.get(similar_user_id, []))
+                if column is None:
+                    column = len(self.news_ids)
+                    self.news_columns[news_id] = column
+                    self.news_ids.append(news_id)
 
-        # Filter unseen news for the current user
-        unseen_news = [news_id for news_id in similar_users_news if news_id not in current_user_seen]
+                indices.append(column)
 
-        # Count frequencies of unseen news
-        news_frequency = Counter(unseen_news)
+            indptr.append(len(indices))
 
-        # Calculate cosine similarity scores for the unseen news
-        scores = []
-        for news_id, freq in news_frequency.items():
-            if news_id in news_embeddings:
-                news_embedding = np.array(news_embeddings[news_id]).reshape(1, -1)
-                user_profile = np.array(user_profile).reshape(1, -1)
-                similarity = cosine_similarity(user_profile, news_embedding)[0, 0]
-                scores.append((news_id, similarity))
+        self.matrix = csr_matrix(
+            (
+                np.ones(len(indices), dtype=np.float32),
+                indices,
+                indptr
+            ),
+            shape=(len(self.user_rows), len(self.news_ids))
+        )
 
-        # Sort by similarity score (descending) and take the top_k news IDs
-        sorted_scores = sorted(scores, key=lambda x: x[1], reverse=True)[:top_k]
+        self.user_norms = np.sqrt(np.diff(self.matrix.indptr))
 
-        # Save recommendations for the user
-        recommendations[user_id] = sorted_scores
+    def neighbours(
+        self,
+        history,
+        exclude_user=None,
+        n_neighbours=N_NEIGHBOURS
+    ):
+        """
+        Return (row numbers, similarities) of the most similar users.
+        """
 
-    return recommendations
+        columns = [
+            self.news_columns[news_id]
+            for news_id in set(history)
+            if news_id in self.news_columns
+        ]
 
+        if not columns:
+            return np.empty(0, dtype=int), np.empty(0, dtype=np.float32)
 
-# def collaborative_recommendations(similar_users, behavior_data, top_k=10):
-#     """
-#     Generate recommendations for each user based on similar users' history.
+        query = np.zeros(len(self.news_ids), dtype=np.float32)
+        query[columns] = 1.0
 
-#     Args:
-#         similar_users (dict): User similarity dictionary (user_id -> [(similar_user_id, similarity_score), ...]).
-#         behavior_data (pd.DataFrame): DataFrame containing 'User ID', 'Train_History', and 'Test_History'.
-#         top_k (int): Number of recommendations to generate for each user.
+        similarities = (self.matrix @ query) / (
+            np.maximum(self.user_norms, 1.0) * np.sqrt(len(columns))
+        )
 
-#     Returns:
-#         recommendations (dict): Dictionary mapping user_id -> [recommended_news_ids].
-#     """
-#     # Initialize recommendations dictionary
-#     recommendations = {}
- 
-#     # Convert behavior_data to a dictionary for faster access
-#     user_train_history = behavior_data.set_index('user_id')['Train_History'].to_dict()
+        if exclude_user in self.user_rows:
+            similarities[self.user_rows[exclude_user]] = 0.0
 
-#     for user_id, similar_user_list in tqdm(similar_users.items(),desc="Collaborative Filtering"):
-#         # Get the current user's train history
-#         current_user_seen = user_train_history.get(user_id, [])
-       
-       
-        
-#         # Gather all news IDs from similar users' train history
-#         similar_users_news = []
-#         for similar_user_id, _ in similar_user_list:  # Ignore similarity score
-            
-#             similar_users_news += ast.literal_eval(user_train_history.get(similar_user_id, []))
-           
-#         # Filter unseen news for the current user
-#         unseen_news = [news_id for news_id in similar_users_news if news_id not in current_user_seen]
+        rows = np.argsort(-similarities, kind="stable")[:n_neighbours]
+        rows = rows[similarities[rows] > 0]
 
-#         # Count frequencies of unseen news
-#         from collections import Counter
-#         news_frequency = Counter(unseen_news)
+        return rows, similarities[rows]
 
-#         # Sort by frequency (descending) and take the top_k news IDs
-#         sorted_news = [news_id for news_id, _ in news_frequency.most_common(top_k)]
+    def scores(
+        self,
+        history,
+        exclude_user=None,
+        n_neighbours=N_NEIGHBOURS
+    ):
+        """
+        Score unread articles by the similarity-weighted share of
+        neighbours who read them.
 
-#         # Add to recommendations
-#         recommendations[user_id] = sorted_news
+        Returns:
+            dict: news_id -> score between 0 and 1.
+        """
 
-#     return recommendations
+        rows, similarities = self.neighbours(
+            history,
+            exclude_user,
+            n_neighbours
+        )
+
+        if len(rows) == 0:
+            return {}
+
+        article_scores = (
+            self.matrix[rows].T @ similarities
+        ) / similarities.sum()
+
+        seen = set(history)
+
+        return {
+            self.news_ids[column]: float(article_scores[column])
+            for column in np.flatnonzero(article_scores)
+            if self.news_ids[column] not in seen
+        }

@@ -1,172 +1,64 @@
-import pickle
 import faiss
 import numpy as np
-from tqdm import tqdm
 
 
-def load_combined_embeddings(
-    historical_embeddings_path,
-    live_embeddings_path
-):
+def normalize_rows(vectors):
     """
-    Load historical and live news embeddings
-    into one combined embedding pool.
+    Scale every row to unit length. Zero rows stay zero.
     """
 
-    # Historical embeddings
-    with open(historical_embeddings_path, "rb") as f:
-        historical_data = pickle.load(f)
+    vectors = np.asarray(vectors, dtype=np.float32)
+    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
 
-    historical_ids = historical_data["news_ids"]
-
-    historical_embeddings = np.asarray(
-        historical_data["embeddings"],
-        dtype=np.float32
-    )
-
-    # Live embeddings
-    try:
-        with open(live_embeddings_path, "rb") as f:
-            live_data = pickle.load(f)
-    except FileNotFoundError:
-        live_data = {}
-
-    live_ids = list(live_data.keys())
-
-    if live_ids:
-        live_embeddings = np.asarray(
-            [
-                live_data[news_id]
-                for news_id in live_ids
-            ],
-            dtype=np.float32
-        )
-    else:
-        live_embeddings = np.empty(
-            (0, historical_embeddings.shape[1]),
-            dtype=np.float32
-        )
-
-    # Combine both
-    combined_ids = (
-        list(historical_ids)
-        + live_ids
-    )
-
-    combined_embeddings = np.vstack(
-        [
-            historical_embeddings,
-            live_embeddings
-        ]
-    )
-
-    return (
-        combined_ids,
-        combined_embeddings
-    )
+    return vectors / np.where(norms > 0, norms, 1.0)
 
 
-def content_based_recommendations(
-    historical_embeddings_path,
-    live_embeddings_path,
-    user_profiles,
-    top_k=30
-):
+class ArticleIndex:
     """
-    Generate content-based recommendations
-    using both historical and live news.
+    Cosine-similarity search over a fixed set of articles.
     """
 
-    (
-        news_ids,
-        news_embeddings
-    ) = load_combined_embeddings(
-        historical_embeddings_path,
-        live_embeddings_path
-    )
+    def __init__(self, news_ids, embeddings):
+        self.news_ids = list(news_ids)
 
-    if len(news_ids) == 0:
-        return {}
-
-    if news_embeddings.ndim != 2:
-        raise ValueError(
-            "News embeddings must be a 2-dimensional array."
-        )
-
-    if len(news_ids) != len(news_embeddings):
-        raise ValueError(
-            "Number of news IDs does not match "
-            "number of news embeddings."
-        )
-
-    top_k = min(
-        top_k,
-        len(news_embeddings)
-    )
-
-    embedding_dimension = (
-        news_embeddings.shape[1]
-    )
-
-    index = faiss.IndexFlatL2(
-        embedding_dimension
-    )
-
-    index.add(
-        news_embeddings
-    )
-
-    recommendations = {}
-
-    for user_id, user_embedding in tqdm(
-        user_profiles.items(),
-        desc="Content-Based Filtering"
-    ):
-
-        user_embedding = np.asarray(
-            user_embedding,
-            dtype=np.float32
-        ).reshape(1, -1)
-
-        if (
-            user_embedding.shape[1]
-            != embedding_dimension
-        ):
-            continue
-
-        distances, similar_indices = (
-            index.search(
-                user_embedding,
-                top_k
-            )
-        )
-
-        similarity_scores = (
-            1.0 / (1.0 + distances[0])
-        )
-
-        user_recommendations = []
-
-        for idx, score in zip(
-            similar_indices[0],
-            similarity_scores
-        ):
-
-            if (
-                idx < 0
-                or idx >= len(news_ids)
-            ):
-                continue
-
-            user_recommendations.append(
-                (
-                    news_ids[idx],
-                    float(score)
-                )
+        if len(self.news_ids) != len(embeddings):
+            raise ValueError(
+                "Number of news IDs does not match "
+                "number of news embeddings."
             )
 
-        recommendations[user_id] = (
-            user_recommendations
-        )
+        self.vectors = normalize_rows(embeddings)
+        self.rows = {
+            news_id: row
+            for row, news_id in enumerate(self.news_ids)
+        }
 
-    return recommendations
+        self.index = faiss.IndexFlatIP(self.vectors.shape[1])
+        self.index.add(self.vectors)
+
+    def __contains__(self, news_id):
+        return news_id in self.rows
+
+    def vector(self, news_id):
+        return self.vectors[self.rows[news_id]]
+
+    def search(self, profile, top_k, seen=()):
+        """
+        Return the top_k unread (news_id, cosine similarity) pairs.
+        """
+
+        # Ask for extra results so that removing read articles
+        # still leaves top_k.
+        count = min(top_k + len(seen), len(self.news_ids))
+
+        if count == 0:
+            return []
+
+        query = normalize_rows(np.reshape(profile, (1, -1)))
+        similarities, rows = self.index.search(query, count)
+
+        return [
+            (self.news_ids[row], float(similarity))
+            for row, similarity in zip(rows[0], similarities[0])
+            if self.news_ids[row] not in seen
+        ][:top_k]

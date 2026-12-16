@@ -9,8 +9,10 @@ from flask import (
 )
 
 import os
+import secrets
 from datetime import timedelta
 
+from . import display
 from .database import (
     get_trending_news,
     get_recommended_news,
@@ -60,10 +62,40 @@ app = Flask(
 # CONFIGURATION
 # ============================================================
 
-app.secret_key = os.environ.get(
-    "SECRET_KEY",
-    "newsphere-secret-key"
-)
+SECRET_KEY_PATH = os.path.join(BASE_DIR, "data", ".secret_key")
+
+
+def load_secret_key():
+    """
+    Use SECRET_KEY if it is set. Otherwise create a random key once and
+    keep it in a file that Git ignores, so logins survive a restart.
+    """
+
+    if os.environ.get("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+
+    try:
+        with open(SECRET_KEY_PATH, "r", encoding="utf-8") as f:
+            key = f.read().strip()
+
+        if key:
+            return key
+    except FileNotFoundError:
+        pass
+
+    key = secrets.token_hex(32)
+
+    try:
+        with open(SECRET_KEY_PATH, "w", encoding="utf-8") as f:
+            f.write(key)
+    except OSError as e:
+        print(f"Could not save the secret key, logins end on restart: {e}")
+
+    return key
+
+
+app.secret_key = load_secret_key()
+display.register(app)
 
 app.permanent_session_lifetime = timedelta(
     minutes=30
@@ -251,7 +283,7 @@ def signup():
                 return redirect(url_for("login"))
 
             flash(
-                "Username already exists."
+                "That username is not available."
             )
 
         except Exception as e:
@@ -316,7 +348,7 @@ def recommendations():
 
     return render_template(
         "index.html",
-        news=[],
+        news=None,
         recommendations=recommended_news
     )
 

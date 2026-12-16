@@ -18,7 +18,7 @@ The system works with both historical news data and newly fetched live news, all
 - User Interaction Tracking
 - User Profile Updates
 - Live News Fetching
-- Dark-themed NewsSphere Interface
+- Responsive interface with light and dark themes
 
 ## Screenshots
 
@@ -61,7 +61,9 @@ The hybrid recommendation score is:
 
 Hybrid Score = alpha x Collaborative Score + (1 - alpha) x Content Score
 
-The current implementation uses alpha = 0.5.
+The current implementation uses alpha = 0.8, the 300 most similar users and a diversity weight
+of 0.2. These values were chosen on validation data (results/tuning.md). Both scores are rescaled to 0-1 for every
+candidate before they are combined, and articles the user has already read are left out.
 
 ## Live News Integration
 
@@ -86,11 +88,20 @@ Personalized Recommendations
 
 Live articles are mapped into the existing 300-dimensional embedding space using textual similarity to historical news articles. This allows newly fetched articles to participate in the recommendation pipeline.
 
+The app refreshes live news in the background when it starts and then about once an hour while
+it is being used. Live articles are kept for 7 days.
+
+Dataset users have not read new articles, so collaborative filtering cannot recommend them. The
+app therefore keeps at least 2 of the 10 places for the live articles closest to the user's
+interests. The evaluation below covers dataset articles only.
+
 ## Recommendation Components
 
 ### Collaborative Filtering
 
-Collaborative Filtering uses user interaction history to identify users with similar interests and generate recommendation candidates.
+Collaborative Filtering finds the users whose reading history overlaps most with the current
+user's, and scores articles by the similarity-weighted share of those users who read them.
+Neighbours are computed on request, so new users get recommendations after their first clicks.
 
 ### Content-Based Recommendation
 
@@ -147,11 +158,11 @@ Future Recommendations
 - HTML5
 - CSS3
 - JavaScript
-- TailwindCSS
 
 ### Data Storage
 
 - CSV
+- SQLite
 - JSON
 - Pickle
 
@@ -161,8 +172,6 @@ Future Recommendations
 - GitHub
 - Visual Studio Code
 - Python Virtual Environment
-- Node.js
-- npm
 
 ## Project Structure
 
@@ -171,6 +180,9 @@ Diversified-News-Recommendation-System/
 |-- backend/
 |   |-- app.py
 |   |-- database.py
+|   |-- display.py
+|   |-- live_news.py
+|   |-- user_store.py
 |   |-- collaborative.py
 |   |-- content_based.py
 |   |-- hybrid.py
@@ -180,6 +192,7 @@ Diversified-News-Recommendation-System/
 |
 |-- data/
 |   |-- users.json
+|   |-- newsphere.db
 |   |-- news_data.csv
 |   |-- behaviour_data.csv
 |   |-- live_news.csv
@@ -192,6 +205,7 @@ Diversified-News-Recommendation-System/
 |
 |-- frontend/
 |   |-- templates/
+|   |   |-- base.html
 |   |   |-- index.html
 |   |   |-- login.html
 |   |   |-- signup.html
@@ -232,13 +246,7 @@ source venv/bin/activate
 
 pip install -r requirements.txt
 
-### 4. Install Frontend Dependencies
-
-npm install
-
-### 5. Build CSS
-
-npm run build:css
+The CSS is plain and needs no build step.
 
 ## Running the Application
 
@@ -249,6 +257,53 @@ python -m backend.app
 Open the application in your browser:
 
 http://127.0.0.1:5000
+
+## Running the Tests
+
+pip install pytest
+
+python -m pytest
+
+## Evaluation
+
+Each user's last article is hidden, the recommenders are built from everything else, and the
+metrics show whether the hidden article appears in the top 10.
+
+Choose settings on the validation split:
+
+python -m evaluation.run --split validation
+
+python -m evaluation.tune
+
+Final comparison (add --users 10000 for a faster random sample):
+
+python -m evaluation.run --split test --users 10000
+
+Results are written to results/. Add a recommender to MODELS in evaluation/models.py to include
+it in the comparison.
+
+Test split, 9,999 users:
+
+| Model | Recall@5 | Recall@10 | NDCG@5 | NDCG@10 | MRR@10 | Diversity | Categories | Novelty | Coverage |
+|---|---|---|---|---|---|---|---|---|---|
+| random | 0.0000 | 0.0001 ± 0.0002 | 0.0000 | 0.0000 ± 0.0001 | 0.0000 | 0.411 | 7.1 | 13.9 | 85.7% |
+| popularity | 0.0077 | 0.0105 ± 0.0020 | 0.0060 | 0.0068 ± 0.0014 | 0.0057 | 0.315 | 5.0 | 4.0 | 0.1% |
+| content | 0.0015 | 0.0023 ± 0.0009 | 0.0010 | 0.0013 ± 0.0006 | 0.0010 | 0.087 | 5.7 | 13.8 | 8.3% |
+| collaborative | 0.0105 | 0.0230 ± 0.0029 | 0.0068 | 0.0108 ± 0.0016 | 0.0072 | 0.326 | 5.3 | 4.4 | 1.0% |
+| als | 0.0148 | 0.0252 ± 0.0031 | 0.0090 | 0.0123 ± 0.0017 | 0.0085 | 0.341 | 6.4 | 5.9 | 3.5% |
+| hybrid_no_diversity | 0.0118 | 0.0259 ± 0.0031 | 0.0074 | 0.0118 ± 0.0016 | 0.0077 | 0.303 | 5.3 | 4.5 | 1.3% |
+| hybrid | 0.0120 | 0.0253 ± 0.0031 | 0.0074 | 0.0117 ± 0.0016 | 0.0077 | 0.313 | 5.4 | 4.5 | 1.3% |
+| hybrid_untuned | 0.0071 | 0.0123 ± 0.0022 | 0.0045 | 0.0062 ± 0.0012 | 0.0044 | 0.286 | 6.9 | 8.4 | 19.3% |
+
+hybrid is what the app uses and hybrid_untuned is its settings before tuning.
+
+Limits of this evaluation:
+
+- The histories have no timestamps, so the split is in time order within a user only. Other
+  users' training data can be more recent than a hidden click.
+- There is no record of articles that were shown but not clicked, so AUC cannot be computed and
+  a good recommendation the user never saw counts as wrong. The absolute numbers are therefore
+  low; compare models with each other.
 
 ## Application Routes
 
@@ -268,9 +323,11 @@ NewsSphere provides:
 - User Logout
 - Session-based Authentication
 
-User credentials are stored locally in:
+Accounts are stored locally in data/users.json with hashed passwords. Dataset user IDs
+(for example U100) are reserved and cannot be registered.
 
-data/users.json
+Set the SECRET_KEY environment variable in production. Without it, a random key is created in
+data/.secret_key.
 
 ## Data Files
 
@@ -279,14 +336,14 @@ data/users.json
 - live_news.csv - Newly fetched news articles
 - news_embeddings.pkl - Historical article embeddings
 - live_news_embeddings.pkl - Live article embeddings
-- user_profile.pkl - User preference representations
+- newsphere.db - Clicks made in the app (created automatically, not in Git)
+- user_profile.pkl, similar_users_faiss.pkl - Precomputed files from earlier versions, no longer read
 
 ## Future Improvements
 
-- Improved cold-start recommendations
+- Topic selection at sign-up for cold-start users
 - More advanced live-news embedding models
-- Recommendation evaluation using Precision@K, Recall@K and NDCG@K
-- Improved diversity metrics
+- Evaluation on the full MIND impressions (AUC, time-based split)
 - Production deployment
 
 ## Author

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>{% block title %}NewsSphere{% endblock %}</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+{% block body %}
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header">
+    <div class="wrap header-row">
+        <a class="brand" href="{{ url_for('home') }}">NewsSphere</a>
+
+        {% if session.get('user_id') %}
+        <nav class="site-nav" aria-label="Main">
+            <a href="{{ url_for('home') }}"
+               {% if request.endpoint == 'home' %}aria-current="page"{% endif %}>Top stories</a>
+            <a href="{{ url_for('recommendations') }}"
+               {% if request.endpoint == 'recommendations' %}aria-current="page"{% endif %}>For you</a>
+        </nav>
+
+        <div class="account">
+            <span class="account-name">{{ session.get('username') }}</span>
+            <a class="button button-quiet" href="{{ url_for('logout') }}">Log out</a>
+        </div>
+        {% endif %}
+    </div>
+</header>
+
+<main class="wrap" id="main">
+    {% block content %}{% endblock %}
+</main>
+
+<footer class="site-footer">
+    <div class="wrap">NewsSphere: personalized news, broader perspectives.</div>
+</footer>
+{% endblock %}
+</body>
+</html>
