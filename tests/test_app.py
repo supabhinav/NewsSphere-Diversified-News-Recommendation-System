@@ -557,6 +557,33 @@ def test_about_me_steers_a_reader_with_history(client):
     )
 
 
+def test_about_me_fades_as_the_reader_reads_more(client, monkeypatch):
+    share = recommend.about_share
+    assert share(0, alone=True) == 1.0
+    assert share(0) == 0.5
+    assert share(10) == 0.25
+    assert share(20) == 0.125
+    assert share(1000) == recommend.ABOUT_MIN
+    assert all(share(n) > share(n + 1) for n in range(33))
+    assert share(40) == recommend.ABOUT_MIN
+
+    database.track_news_click("new", "N0")
+    database.track_news_click("new", "N3")
+    user_store.set_about("new", "health and fitness")
+    about = recommend.about_vectors(
+        "new", catalogue.historical_data().text_vectors
+    )
+    _, before = recommend.get_user_state("new")
+    _, early = recommend.get_user_state("new", about)
+
+    # The same two reads, counted as if the reader had read far more.
+    monkeypatch.setattr(recommend, "ABOUT_HALF_READS", 0.5)
+    _, late = recommend.get_user_state("new", about)
+
+    # HEALTH (axis 2) gains much less once the About me has faded.
+    assert early[2] - before[2] > 2 * (late[2] - before[2]) > 0
+
+
 def test_profile_page_saves_about_me(client):
     sign_up(client, "asha", topics=["sports"])
     log_in(client, "asha")

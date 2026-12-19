@@ -74,10 +74,14 @@ def reading_history(user_id):
 # Phrases of the About me that are used, each read like a headline.
 ABOUT_PHRASES = 8
 
-# In the hybrid, the share of the reader's profile that comes from the
-# About me once they have read something. The neural model weighs the
-# phrases itself, as it does read articles.
-ABOUT_WEIGHT = 0.3
+# The About me matters most before the reader has read much, then fades
+# as real reads show what they open: its share of the profile starts at
+# ABOUT_START (beside their topics or first read), halves every
+# ABOUT_HALF_READS reads, and never drops below ABOUT_MIN, as the reader
+# wrote it on purpose. Alone, with nothing else known, it is everything.
+ABOUT_START = 0.5
+ABOUT_HALF_READS = 10
+ABOUT_MIN = 0.05
 
 
 def about_phrases(text):
@@ -118,6 +122,23 @@ def about_vectors(user_id, encode):
     ]
 
 
+def about_share(reads, alone=False):
+    """
+    Share of the reader's profile that comes from their About me.
+
+    Args:
+        reads: Articles the reader has really read (topic seeds excluded).
+        alone: True if nothing else is known about the reader.
+
+    0 reads -> 0.5, 10 -> 0.25, 20 -> 0.125, ... never below 0.05.
+    """
+
+    if alone:
+        return 1.0
+
+    return max(ABOUT_MIN, ABOUT_START * 0.5 ** (reads / ABOUT_HALF_READS))
+
+
 def about_reason(phrase):
     return f"Matches your About me: \u201c{phrase}\u201d"
 
@@ -139,8 +160,9 @@ def get_user_state(user_id, about=()):
     data = historical_data()
 
     history = list(data.histories.get(user_id, []))
+    seeded = not history and not user_store.get_clicks(user_id)
 
-    if not history and not user_store.get_clicks(user_id):
+    if seeded:
         history = seed_history(user_store.get_topics(user_id))
 
     profile, count = data.profile(history)
@@ -170,10 +192,11 @@ def get_user_state(user_id, about=()):
 
     if about:
         written = np.mean([vector for _, vector in about], axis=0)
+        share = about_share(0 if seeded else len(history), profile is None)
         profile = (
             written
             if profile is None
-            else (1 - ABOUT_WEIGHT) * profile + ABOUT_WEIGHT * written
+            else (1 - share) * profile + share * written
         )
 
     return history, profile
@@ -264,12 +287,15 @@ def neural_recommendations(model, user_id, live, top_k,
     """
     Recommendations by the neural model: [(news_id, score), ...].
 
-    The About me phrases join the history as if they were headlines the
-    reader had read, last so they are always within the model's window.
+    The About me phrases are read by the user encoder as if they were
+    headlines the reader had read. That user vector is blended with the
+    one from the reading history by about_share, so the About me fades
+    as the reader reads more. Scores are dot products, so this blends
+    the two scores in the same proportion.
     """
 
     data = historical_data()
-    articles, _ = reading_history(user_id)
+    articles, from_topics = reading_history(user_id)
 
     # The model reads English: Hindi reads are used by multilingual.py.
     history = [
@@ -280,12 +306,22 @@ def neural_recommendations(model, user_id, live, top_k,
             if article is None or in_languages(article, (language.ENGLISH,))
         )
         if vector is not None
-    ] + [vector for _, vector in about]
+    ]
+    written = [vector for _, vector in about]
 
-    if not history:
+    if not history and not written:
         return []
 
-    user = model.user_vector(history)
+    if not written:
+        user = model.user_vector(history)
+    elif not history:
+        user = model.user_vector(written)
+    else:
+        share = about_share(0 if from_topics else len(history))
+        user = (
+            (1 - share) * model.user_vector(history)
+            + share * model.user_vector(written)
+        )
     seen = set(articles)
 
     return add_live_articles(

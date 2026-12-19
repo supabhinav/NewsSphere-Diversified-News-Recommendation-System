@@ -77,8 +77,9 @@ All candidate articles     --> news encoder ---------------> article vectors
 - **New readers**: the most read articles of their chosen topics stand in for a history
   (as good as about two real clicks).
 - **About me**: each sentence of the reader's profile is encoded by the same news encoder,
-  like a headline they liked, and joins their history; explanations can point to it
-  ("Matches your About me: ...").
+  like a headline they liked; explanations can point to it ("Matches your About me: ...").
+  It counts for half of the profile at first and halves every 10 reads (never below 5%),
+  so real reading takes over.
 - **Exploration**: one place is chosen by Thompson sampling, so new stories get a chance.
 - **Stories**: TF-IDF of headlines (0.8) plus model vectors (0.2), within 72 hours,
   average-linkage clustering.
