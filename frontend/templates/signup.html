@@ -22,6 +22,10 @@
         {% endfor %}
     </fieldset>
 
+    <label for="about">About me <span class="optional">(optional)</span></label>
+    <textarea id="about" name="about" class="about" rows="3" maxlength="{{ about_max }}"
+              placeholder="For example: I follow cricket, space missions and startup funding."></textarea>
+
     <button class="button" type="submit">Create account</button>
 </form>
 <p class="auth-switch">Already have an account? <a href="{{ url_for('login') }}">Log in</a></p>

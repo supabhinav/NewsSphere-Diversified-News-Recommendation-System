@@ -556,6 +556,7 @@ def digest():
     return render_template("digest.html", digest=content)
 
 
+@app.route("/profile", methods=["GET", "POST"])
 @app.route("/topics", methods=["GET", "POST"])
 @login_required
 def topics():
@@ -565,11 +566,14 @@ def topics():
             session["user_id"],
             language.clean_choice(request.form.getlist("languages")),
         )
-        flash("Your topics and languages are saved.")
+        user_store.set_about(session["user_id"], request.form.get("about", ""))
+        flash("Your profile is saved.")
         return redirect(url_for("recommendations"))
 
     return render_template(
         "topics.html",
+        about=user_store.get_about(session["user_id"]),
+        about_max=user_store.ABOUT_MAX_LENGTH,
         chosen=set(user_store.get_topics(session["user_id"])),
         languages=language.LANGUAGES,
         chosen_languages=database.reader_languages(session["user_id"]),
@@ -646,7 +650,9 @@ def login():
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
     if request.method == "GET":
-        return render_template("signup.html")
+        return render_template(
+            "signup.html", about_max=user_store.ABOUT_MAX_LENGTH
+        )
 
     username = request.form.get("username", "").strip()
     password = request.form.get("password", "")
@@ -666,6 +672,7 @@ def signup():
                 signups.failed(address)  # Counts accounts made, not failures.
                 request_metrics.count("signup")
                 user_store.set_topics(username, chosen_topics())
+                user_store.set_about(username, request.form.get("about", ""))
                 flash("Account created successfully. Please log in.")
                 return redirect(url_for("login"))
 

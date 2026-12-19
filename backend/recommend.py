@@ -4,6 +4,7 @@ hybrid, live articles, other languages, exploration and explanations.
 """
 
 import os
+import re
 from email.utils import parsedate_to_datetime
 
 import numpy as np
@@ -67,12 +68,68 @@ def reading_history(user_id):
 
 
 # ============================================================
+# ABOUT ME
+# ============================================================
+
+# Phrases of the About me that are used, each read like a headline.
+ABOUT_PHRASES = 8
+
+# In the hybrid, the share of the reader's profile that comes from the
+# About me once they have read something. The neural model weighs the
+# phrases itself, as it does read articles.
+ABOUT_WEIGHT = 0.3
+
+
+def about_phrases(text):
+    """
+    "I follow cricket. Work in AI startups, love space news" ->
+    ["I follow cricket", "Work in AI startups", "love space news"].
+    """
+
+    phrases = []
+
+    for part in re.split(r"[\n.!?;,]+", text or ""):
+        part = " ".join(part.split())[:120]
+
+        if sum(ch.isalpha() for ch in part) >= 3 and part not in phrases:
+            phrases.append(part)
+
+    return phrases[:ABOUT_PHRASES]
+
+
+def about_vectors(user_id, encode):
+    """
+    The About me as [(phrase, vector)], without phrases that could not
+    be placed.
+
+    Args:
+        encode: Function [phrase] -> [vector or None].
+    """
+
+    phrases = about_phrases(user_store.get_about(user_id))
+
+    if not phrases:
+        return []
+
+    return [
+        (phrase, vector)
+        for phrase, vector in zip(phrases, encode(phrases))
+        if vector is not None and np.any(vector)
+    ]
+
+
+def about_reason(phrase):
+    return f"Matches your About me: \u201c{phrase}\u201d"
+
+
+# ============================================================
 # USER PROFILE
 # ============================================================
 
-def get_user_state(user_id):
+def get_user_state(user_id, about=()):
     """
-    Combine the dataset history with the clicks made in the app.
+    Combine the dataset history with the clicks made in the app, and
+    the About me (about_vectors) if any.
 
     Returns:
         (history, profile): list of news IDs, and the user's embedding
@@ -109,6 +166,14 @@ def get_user_state(user_id):
             vector
             if profile is None
             else (1 - weight) * profile + weight * vector
+        )
+
+    if about:
+        written = np.mean([vector for _, vector in about], axis=0)
+        profile = (
+            written
+            if profile is None
+            else (1 - ABOUT_WEIGHT) * profile + ABOUT_WEIGHT * written
         )
 
     return history, profile
@@ -195,9 +260,12 @@ def english_rows(live):
 
 
 def neural_recommendations(model, user_id, live, top_k,
-                           min_live=MIN_LIVE_ARTICLES):
+                           min_live=MIN_LIVE_ARTICLES, about=()):
     """
     Recommendations by the neural model: [(news_id, score), ...].
+
+    The About me phrases join the history as if they were headlines the
+    reader had read, last so they are always within the model's window.
     """
 
     data = historical_data()
@@ -212,7 +280,7 @@ def neural_recommendations(model, user_id, live, top_k,
             if article is None or in_languages(article, (language.ENGLISH,))
         )
         if vector is not None
-    ]
+    ] + [vector for _, vector in about]
 
     if not history:
         return []
@@ -237,13 +305,14 @@ def neural_recommendations(model, user_id, live, top_k,
     )
 
 
-def simple_recommendations(user_id, live, top_k, min_live=MIN_LIVE_ARTICLES):
+def simple_recommendations(user_id, live, top_k, min_live=MIN_LIVE_ARTICLES,
+                           about=()):
     """
     The hybrid recommender, for when there is no neural model.
     """
 
     data = historical_data()
-    history, profile = get_user_state(user_id)
+    history, profile = get_user_state(user_id, about)
 
     indexes = [data.index]
 
@@ -447,7 +516,7 @@ OTHER_LANGUAGE_SHARE = 0.4
 
 
 def other_language_picks(articles, live, languages, count, excluded, grouped,
-                         topics=()):
+                         topics=(), about=()):
     """
     Live articles in the reader's languages other than English, ranked by
     multilingual.py: [(news_id, score, reason)], one per story.
@@ -474,6 +543,9 @@ def other_language_picks(articles, live, languages, count, excluded, grouped,
         # A new reader: their chosen topics stand in for what they read.
         read = [(topic.title(), TOPICS[topic][0]) for topic in topics if topic in TOPICS]
 
+    # The About me phrases count as read headlines here too.
+    read += [(phrase, None) for phrase in about]
+
     candidates = [
         (news_id, row) for news_id, row in live.rows.items()
         if news_id not in articles and news_id not in excluded
@@ -481,6 +553,12 @@ def other_language_picks(articles, live, languages, count, excluded, grouped,
     ]
     ranked = multilingual.rank(read, candidates, topic_of, model=multilingual.encoder())
     reasons = {news_id: reason for news_id, _, reason in ranked}
+
+    for phrase in about:
+        for news_id, reason in reasons.items():
+            if reason == f"Because you read \u201c{phrase}\u201d":
+                reasons[news_id] = about_reason(phrase)
+
     kept = one_per_story_ids(
         [(news_id, score) for news_id, score, _ in ranked], excluded, grouped
     )[:count]
@@ -535,6 +613,21 @@ def get_recommended_news(user_id, top_k=10, min_live=MIN_LIVE_ARTICLES,
     articles, from_topics = reading_history(user_id)
     grouped = current_stories()
 
+    if model is not None:
+        def vector_of(news_id, article):
+            return model.article_vector(news_id, article)
+
+        def encode(phrases):
+            return [model.encode_live(phrase, None) for phrase in phrases]
+    else:
+        def vector_of(news_id, article):
+            vector = live.embeddings.get(news_id)
+            return data.embedding(news_id) if vector is None else vector
+
+        encode = data.text_vectors
+
+    about = about_vectors(user_id, encode)
+
     # Places for news in other languages (multilingual.py).
     other_count = 0
 
@@ -555,9 +648,11 @@ def get_recommended_news(user_id, top_k=10, min_live=MIN_LIVE_ARTICLES,
         )
         # Both show one report per story (one_per_story_ids).
         recommendations = (
-            simple_recommendations(user_id, live, wanted, min_live)
+            simple_recommendations(user_id, live, wanted, min_live, about)
             if model is None
-            else neural_recommendations(model, user_id, live, wanted, min_live)
+            else neural_recommendations(
+                model, user_id, live, wanted, min_live, about
+            )
         )
 
         if from_topics:
@@ -578,10 +673,11 @@ def get_recommended_news(user_id, top_k=10, min_live=MIN_LIVE_ARTICLES,
     other = []
     topics = user_store.get_topics(user_id)
 
-    if other_count and (recommendations or articles or topics):
+    if other_count and (recommendations or articles or topics or about):
         other = other_language_picks(
             articles, live, languages, other_count,
             {news_id for news_id, _ in recommendations}, grouped, topics,
+            [phrase for phrase, _ in about],
         )
 
     if not recommendations and not other:
@@ -596,7 +692,13 @@ def get_recommended_news(user_id, top_k=10, min_live=MIN_LIVE_ARTICLES,
         for news_id, _ in recommendations if news_id in grouped.of_article
     }
 
-    source = "topics" if from_topics else "model"
+    # Not read anything yet: known by the topics, or by the About me
+    # alone.
+    source = (
+        "model" if not from_topics
+        else "topics" if topics or not about
+        else "about"
+    )
     sources = {news_id: source for news_id, _ in recommendations}
     other_reasons = {news_id: reason for news_id, _, reason in other}
 
@@ -622,29 +724,43 @@ def get_recommended_news(user_id, top_k=10, min_live=MIN_LIVE_ARTICLES,
         return live_article(row) if row is not None else data.article(news_id)
 
     shown = [(news_id, article_of(news_id)) for news_id, _ in recommendations]
-    followed = set(user_store.get_topics(user_id)) if from_topics else set()
-    reasons = {}
+    followed = set(topics) if from_topics else set()
 
-    if not from_topics:
-        if model is not None:
-            vector_of = model.article_vector
-        else:
-            def vector_of(news_id, article):
-                vector = live.embeddings.get(news_id)
-                return data.embedding(news_id) if vector is None else vector
+    # The About me phrases are compared like read articles, under keys
+    # that cannot be a news ID.
+    written = {f"about:{i}": (phrase, vector) for i, (phrase, vector) in enumerate(about)}
+    read = dict.fromkeys(written) if from_topics else {**articles, **dict.fromkeys(written)}
 
-        reasons = explain(
+    def read_vector(news_id, article):
+        if news_id in written:
+            return written[news_id][1]
+        return vector_of(news_id, article)
+
+    def read_title(news_id, article):
+        if news_id in written:
+            return about_reason(written[news_id][0])
+        return (
+            headline(article) if article and article.get("Title")
+            else data.titles.get(news_id)
+        )
+
+    reasons = {
+        news_id: (
+            title if title.startswith("Matches your About me")
+            else f"Because you read \u201c{title}\u201d"
+        )
+        for news_id, title in explain(
             [
                 (news_id, article) for news_id, article in shown
-                if sources[news_id] == "model" and news_id not in other_reasons
+                if sources[news_id] in ("model", "topics", "about")
+                and news_id not in other_reasons
+                and (not from_topics or about)
             ],
-            articles,
-            vector_of,
-            lambda news_id, article: (
-                headline(article) if article and article.get("Title")
-                else data.titles.get(news_id)
-            )
-        )
+            read,
+            read_vector,
+            read_title,
+        ).items()
+    }
 
     recommended_news = []
 
@@ -656,14 +772,14 @@ def get_recommended_news(user_id, top_k=10, min_live=MIN_LIVE_ARTICLES,
             article["Reason"] = "Something new to try"
         elif news_id in other_reasons:
             article["Reason"] = other_reasons[news_id]
-        elif sources[news_id] == "topics":
-            topic = topic_of(article.get("Category"))
+        elif sources[news_id] == "topics" and topic_of(article.get("Category")) in followed:
             article["Reason"] = (
-                f"Because you follow {topic.title()}"
-                if topic in followed else "Popular with readers of your topics"
+                f"Because you follow {topic_of(article.get('Category')).title()}"
             )
         elif news_id in reasons:
-            article["Reason"] = f"Because you read \u201c{reasons[news_id]}\u201d"
+            article["Reason"] = reasons[news_id]
+        elif sources[news_id] == "topics":
+            article["Reason"] = "Popular with readers of your topics"
 
         story = grouped.of_article.get(news_id)
 

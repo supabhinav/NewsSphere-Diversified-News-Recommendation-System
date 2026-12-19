@@ -1,16 +1,21 @@
 {% extends "base.html" %}
 
-{% block title %}Topics and languages | NewsSphere{% endblock %}
+{% block title %}Your profile | NewsSphere{% endblock %}
 
 {% block content %}
 <section aria-labelledby="topics-heading">
     <div class="section-header">
-        <h1 id="topics-heading">Your topics and languages</h1>
-        <p>Used until you have read a few stories. After that, your reading decides.</p>
+        <h1 id="topics-heading">Your profile</h1>
+        <p>Topics are used until you have read a few stories. Your About me is always part of your recommendations.</p>
     </div>
 
     <form method="POST" action="{{ url_for('topics') }}" class="topics-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="about-label" for="about">About me <span>(optional)</span></label>
+        <textarea id="about" name="about" class="about" rows="4" maxlength="{{ about_max }}"
+                  aria-describedby="about-help"
+                  placeholder="For example: I'm a CS student who follows cricket, space missions and startup funding.">{{ about }}</textarea>
+        <p id="about-help" class="note">Write your interests in your own words: what you study or work on, the teams, places or subjects you follow. Each sentence or comma-separated part is read by the news model like a headline you liked. Up to {{ about_max }} characters.</p>
         <fieldset class="topics">
             <legend>Topics you like</legend>
             {% for topic in TOPICS %}

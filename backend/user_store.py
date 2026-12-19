@@ -1,6 +1,6 @@
 """
-Readers' data: accounts, clicks, chosen topics, followed stories and
-assistant questions.
+Readers' data: accounts, clicks, chosen topics, About me, followed
+stories and assistant questions.
 
 Kept in SQLite (accounts in users.json) by default, or in Postgres when
 DATABASE_URL is set (see storage.py); then accounts are a table too.
@@ -317,6 +317,71 @@ def get_languages(user_id):
                 (user_id,)
             )
         ]
+
+
+# ============================================================
+# ABOUT ME
+# ============================================================
+
+# Long enough for a few sentences about oneself.
+ABOUT_MAX_LENGTH = 500
+
+
+def _connect_profiles(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS profiles (
+            user_id TEXT PRIMARY KEY,
+            about TEXT NOT NULL,
+            updated_at REAL NOT NULL
+        )
+        """
+    )
+
+
+def clean_about(text):
+    """
+    The text as saved: lines kept (they separate interests), spaces
+    tidied and cut to ABOUT_MAX_LENGTH.
+    """
+
+    lines = (" ".join(line.split()) for line in str(text or "").splitlines())
+
+    return "\n".join(line for line in lines if line)[:ABOUT_MAX_LENGTH].strip()
+
+
+def set_about(user_id, text, now=None):
+    text = clean_about(text)
+
+    with closing(_connect()) as connection, connection:
+        _connect_profiles(connection)
+
+        if not text:
+            connection.execute(
+                "DELETE FROM profiles WHERE user_id = ?", (user_id,)
+            )
+            return
+
+        connection.execute(
+            "INSERT INTO profiles (user_id, about, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (user_id) DO UPDATE SET "
+            "about = excluded.about, updated_at = excluded.updated_at",
+            (user_id, text, now or time.time())
+        )
+
+
+def get_about(user_id):
+    """
+    What the reader wrote about themselves, or "" if nothing.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_profiles(connection)
+        row = connection.execute(
+            "SELECT about FROM profiles WHERE user_id = ?", (user_id,)
+        ).fetchone()
+
+    return row[0] if row else ""
 
 
 # ============================================================

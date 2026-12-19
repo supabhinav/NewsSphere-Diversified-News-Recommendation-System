@@ -39,7 +39,7 @@
         {% else %}
         <h2 id="for-you-heading">For you</h2>
         {% endif %}
-        {% if recommendations %}<p>{% if recommendations|selectattr('Source', 'equalto', 'model')|list %}Based on what you have read{% else %}Based on the topics you chose{% endif %}. <a href="{{ url_for('topics') }}">Change topics</a></p>{% endif %}
+        {% if recommendations %}<p>{% if recommendations|selectattr('Source', 'equalto', 'model')|list %}Based on what you have read{% if 'About me' in recommendations|map(attribute='Reason', default='')|join('|') %} and your About me{% endif %}{% elif recommendations|selectattr('Source', 'equalto', 'about')|list %}Based on your About me{% else %}Based on the topics you chose{% endif %}. <a href="{{ url_for('topics') }}">Edit your profile</a></p>{% endif %}
     </div>
 
     {% if recommendations %}
@@ -49,8 +49,8 @@
     {% else %}
     <div class="empty">
         <h3>No recommendations yet</h3>
-        <p>Open a story that interests you, or choose a few topics, and your recommendations will appear here.</p>
-        <a class="button" href="{{ url_for('topics') }}">Choose topics</a>
+        <p>Open a story that interests you, or tell us about yourself and choose a few topics, and your recommendations will appear here.</p>
+        <a class="button" href="{{ url_for('topics') }}">Set up your profile</a>
     </div>
     {% endif %}
 </section>

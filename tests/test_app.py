@@ -495,6 +495,91 @@ def test_explain_picks_the_most_similar_read_article():
     assert reasons == {"x": "B"}
 
 
+def test_about_me_is_split_into_phrases():
+    assert recommend.about_phrases(
+        "I follow cricket. Work in AI startups,  love space news!\nok\n"
+        "I follow cricket"
+    ) == ["I follow cricket", "Work in AI startups", "love space news"]
+    assert recommend.about_phrases("") == []
+    assert len(recommend.about_phrases(",".join(f"topic {i}" for i in range(20)))) == 8
+
+
+def test_about_me_is_saved_tidied_and_cleared(client):
+    user_store.set_about("asha", "  I like   tech \r\n\n\n and sports  " + "x" * 900)
+
+    about = user_store.get_about("asha")
+    assert about.startswith("I like tech\nand sports")
+    assert len(about) == user_store.ABOUT_MAX_LENGTH
+
+    user_store.set_about("asha", "   ")
+    assert user_store.get_about("asha") == ""
+
+
+def test_about_me_alone_gives_recommendations(client):
+    sign_up(client, "asha")
+    user_store.set_about("asha", "I love tech gadgets")
+
+    articles = [
+        a for a in database.get_recommended_news("asha", top_k=5)
+        if a["Source"] != "explore"
+    ]
+
+    assert articles
+    assert {a["Source"] for a in articles} == {"about"}
+    assert articles[0]["Category"] == "TECH"
+    assert articles[0]["Reason"] == "Matches your About me: \u201cI love tech gadgets\u201d"
+
+    log_in(client, "asha")
+    assert b"Based on your About me" in client.get("/recommendations").data
+
+
+def test_about_me_steers_a_reader_with_history(client):
+    database.track_news_click("new", "N0")
+    database.track_news_click("new", "N3")
+    _, before = recommend.get_user_state("new")
+
+    user_store.set_about("new", "health and fitness")
+    about = recommend.about_vectors(
+        "new", catalogue.historical_data().text_vectors
+    )
+    _, after = recommend.get_user_state("new", about)
+
+    # Reading still leads (SPORTS is axis 0); HEALTH (axis 2) gains.
+    assert np.argmax(after) == 0
+    assert after[2] > before[2] + 0.2
+
+    articles = database.get_recommended_news("new", top_k=6)
+    assert articles[0]["Category"] == "SPORTS"
+    assert any(
+        a["Category"] == "HEALTH"
+        and a["Reason"] == "Matches your About me: \u201chealth and fitness\u201d"
+        for a in articles
+    )
+
+
+def test_profile_page_saves_about_me(client):
+    sign_up(client, "asha", topics=["sports"])
+    log_in(client, "asha")
+
+    page = client.get("/profile").get_data(as_text=True)
+    assert 'name="about"' in page and "Your profile" in page
+
+    assert post(
+        client, "/profile", topics=["sports"], about="Cricket and the IPL"
+    ).location == "/recommendations"
+    assert user_store.get_about("asha") == "Cricket and the IPL"
+    assert user_store.get_topics("asha") == ["sports"]
+    assert "Cricket and the IPL" in client.get("/profile").get_data(as_text=True)
+
+
+def test_signup_can_include_about_me(client):
+    post(
+        client, "/signup", username="ravi", password="secret",
+        confirm_password="secret", about="Space missions"
+    )
+    assert user_store.get_about("ravi") == "Space missions"
+
+
 def test_thompson_sampling_prefers_what_readers_open():
     from backend.exploration import insert, thompson_pick
 

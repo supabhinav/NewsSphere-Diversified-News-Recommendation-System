@@ -44,6 +44,7 @@ COLD_START = [
 SOURCES = [
     ("model", "Personal model"),
     ("topics", "Chosen topics (new readers)"),
+    ("about", "About me (new readers)"),
     ("explore", "Exploration"),
 ]
 

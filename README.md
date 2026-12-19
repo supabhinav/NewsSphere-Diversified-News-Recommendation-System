@@ -36,6 +36,7 @@ Tested on a day of MIND-small that the models never saw during training:
 - **Top stories** from Google News and RSS feeds of The Hindu, Indian Express, BBC, NDTV,
   Al Jazeera, Times of India, News18 Hindi, Amar Ujala and ABP Live (refreshed every hour)
 - **For you**: personal recommendations, each with a reason ("Because you read ...")
+- **Profile with About me**: write your interests in your own words and they shape For you
 - **Stories**: one event from many publishers, with a coverage comparison and a timeline
 - Follow a story, topic trends, a daily digest, and search
 - **Ask the news**: answers from this week's reports, with numbered sources (Gemini API)
@@ -75,6 +76,9 @@ All candidate articles     --> news encoder ---------------> article vectors
 - **Training**: each click against 4 articles shown at the same time but not clicked.
 - **New readers**: the most read articles of their chosen topics stand in for a history
   (as good as about two real clicks).
+- **About me**: each sentence of the reader's profile is encoded by the same news encoder,
+  like a headline they liked, and joins their history; explanations can point to it
+  ("Matches your About me: ...").
 - **Exploration**: one place is chosen by Thompson sampling, so new stories get a chance.
 - **Stories**: TF-IDF of headlines (0.8) plus model vectors (0.2), within 72 hours,
   average-linkage clustering.

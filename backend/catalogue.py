@@ -127,6 +127,8 @@ class HistoricalData:
 
         self.collaborative = CollaborativeModel(self.histories)
         self._popular = {}
+        self._text_embedder = None
+        self._text_embedder_lock = threading.Lock()
 
     def popular_in(self, topic, count):
         """
@@ -145,6 +147,27 @@ class HistoricalData:
             )[:20]
 
         return self._popular[topic][:count]
+
+    def text_vectors(self, texts):
+        """
+        Place free text, such as a reader's About me, in the embedding
+        space the way live articles are (live_embeddings.py). A vector
+        is all zeros when no article shares its words.
+        """
+
+        from .live_embeddings import LiveEmbedder
+
+        with self._text_embedder_lock:
+            if self._text_embedder is None:
+                self._text_embedder = LiveEmbedder(
+                    self.news, self.embedding_rows, self.embeddings
+                )
+
+        vectors = self._text_embedder.embed(
+            pd.DataFrame({"News_ID": range(len(texts)), "Title": list(texts)})
+        )
+
+        return [vectors[i] for i in range(len(texts))]
 
     def embedding(self, news_id):
         row = self.embedding_rows.get(news_id)
