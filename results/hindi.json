@@ -1,0 +1,31 @@
+{
+  "groups": {
+    "validation": 142,
+    "test": 148
+  },
+  "methods": {
+    "Default pattern (cuts Hindi words)": {
+      "threshold": 0.15,
+      "average_precision": 0.25638303010967856,
+      "precision": 0.38237738985868663,
+      "recall": 0.343027591349739,
+      "f1": 0.36163522012578614,
+      "ari": 0.35830871486257726,
+      "stories": 220,
+      "recall@1": 0.7364864864864865,
+      "recall@6": 0.8783783783783784
+    },
+    "Hindi-aware pattern (used)": {
+      "threshold": 0.125,
+      "average_precision": 0.4583324810796898,
+      "precision": 0.702914798206278,
+      "recall": 0.46756152125279643,
+      "f1": 0.561576354679803,
+      "ari": 0.5596479877724725,
+      "stories": 275,
+      "recall@1": 0.831081081081081,
+      "recall@6": 0.9527027027027027
+    }
+  },
+  "headlines": 700
+}

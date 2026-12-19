@@ -135,6 +135,9 @@ class ALS:
     ):
         interactions = CollaborativeModel(train)
 
+        self.regularization = regularization
+        self.confidence = confidence
+
         self.user_rows = interactions.user_rows
         self.news_columns = interactions.news_columns
         self.news_ids = interactions.news_ids
@@ -162,10 +165,11 @@ class ALS:
                 regularization, confidence
             )
 
-        self.displayable = np.array([
-            news_id in data.index
-            for news_id in self.news_ids
-        ])
+        if data is not None:
+            self.displayable = np.array([
+                news_id in data.index
+                for news_id in self.news_ids
+            ])
 
     @staticmethod
     def _solve(matrix, target, fixed, regularization, confidence):

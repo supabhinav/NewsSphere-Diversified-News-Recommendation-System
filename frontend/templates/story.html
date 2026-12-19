@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}{{ story.title }} | NewsSphere{% endblock %}
+
+{% macro hours(value) %}{% if value is none %}—{% elif value < 0.05 %}first{% elif value < 1 %}{{ (value * 60)|round|int }} min later{% elif value < 48 %}{{ '%.1f'|format(value) }} h later{% else %}{{ (value / 24)|round|int }} days later{% endif %}{% endmacro %}
+
+{% block content %}
+<article class="story-page">
+    <a class="back" href="{{ url_for('stories_page') }}">All developing stories</a>
+    <p class="category">{{ story.category|title }}</p>
+    <h1>{{ story.title }}</h1>
+    <p class="meta">
+        <span>{{ story.size }} reports from {{ story.publishers|length }} publisher{{ 's' if story.publishers|length != 1 }}</span>
+        {% if story.first %}<time>{{ story.first.strftime('%d %b %H:%M') }} to {{ story.last.strftime('%d %b %H:%M') }} UTC</time>{% endif %}
+    </p>
+
+    <form method="POST" action="{{ url_for('follow_story', story_id=story.id) }}" class="follow">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if following %}
+        <input type="hidden" name="action" value="unfollow">
+        <button class="button button-quiet" type="submit">Following ✓ (stop)</button>
+        {% else %}
+        <button class="button" type="submit">Follow this story</button>
+        {% endif %}
+    </form>
+
+    {% if story.summary %}
+    <section aria-labelledby="summary-heading">
+        <h2 id="summary-heading">Summary</h2>
+        <p class="story-summary">{{ story.summary }}</p>
+        <p class="note">The sentences most shared across the publishers' own descriptions.</p>
+    </section>
+    {% endif %}
+
+    {% if coverage|length > 1 %}
+    <section aria-labelledby="coverage-heading">
+        <h2 id="coverage-heading">How each publisher covered it</h2>
+        <p class="note">Ordered by who reported first. “Own words” are words in a publisher's headlines that no other publisher used.</p>
+        <table class="coverage-table">
+            <thead><tr><th scope="col">Publisher</th><th scope="col">Headline</th><th scope="col">Own words</th><th scope="col" class="num">Reported</th></tr></thead>
+            <tbody>
+            {% for row in coverage %}
+            <tr>
+                <th scope="row">{{ row.publisher }}{% if row.reports > 1 %} <span class="muted">({{ row.reports }})</span>{% endif %}</th>
+                <td><a href="{{ url_for('news_detail', news_id=row.article.News_ID) }}">{{ row.article|headline }}</a></td>
+                <td>{% for word in row.own_words %}<span class="chip">{{ word }}</span>{% endfor %}</td>
+                <td class="num">{{ hours(row.delay_hours) }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </section>
+    {% endif %}
+
+    <section aria-labelledby="timeline-heading">
+        <h2 id="timeline-heading">How the story developed</h2>
+        <p class="note">Every report in time order, with the words that first appeared in it.</p>
+        <ol class="timeline">
+            {% for entry in timeline %}
+            <li>
+                <time>{% if entry.article._date and entry.article._date == entry.article._date %}{{ entry.article._date.strftime('%d %b %H:%M') }}{% endif %}</time>
+                <div>
+                    <a href="{{ url_for('news_detail', news_id=entry.article.News_ID) }}">{{ entry.article|headline }}</a>
+                    <span class="muted">{{ entry.article.Publisher }}</span>
+                    {% if entry.new_words %}<p class="new-words">New: {% for word in entry.new_words[:6] %}<span class="chip chip-new">{{ word }}</span>{% endfor %}</p>{% endif %}
+                </div>
+            </li>
+            {% endfor %}
+        </ol>
+    </section>
+</article>
+{% endblock %}

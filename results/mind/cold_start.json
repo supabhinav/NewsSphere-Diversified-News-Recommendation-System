@@ -1,0 +1,45 @@
+{
+  "topic_weight": 0.5,
+  "methods": {
+    "popularity": {
+      "auc": 0.579615082027639,
+      "margin": 0.0021715451835365575,
+      "impressions": 70938
+    },
+    "topic_popularity": {
+      "auc": 0.6127382733399106,
+      "margin": 0.0021286219965370575,
+      "impressions": 70938
+    },
+    "neural_seeded": {
+      "auc": 0.6159899542004614,
+      "margin": 0.0021462294997335956,
+      "impressions": 70938
+    },
+    "neural_1": {
+      "auc": 0.5988194907998783,
+      "margin": 0.002193893361709093,
+      "impressions": 70938
+    },
+    "neural_3": {
+      "auc": 0.6306245071461041,
+      "margin": 0.0021584449987054983,
+      "impressions": 70938
+    },
+    "neural_5": {
+      "auc": 0.6428035170671896,
+      "margin": 0.002134308136127365,
+      "impressions": 70938
+    },
+    "neural_10": {
+      "auc": 0.6551305923746671,
+      "margin": 0.00211192075710417,
+      "impressions": 70938
+    },
+    "neural_all": {
+      "auc": 0.6655919423852559,
+      "margin": 0.002090172322052753,
+      "impressions": 70938
+    }
+  }
+}

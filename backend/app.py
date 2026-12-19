@@ -1,66 +1,90 @@
+"""
+The NewsSphere website.
+
+Run locally with `python app.py`; in production with gunicorn
+(see deploy/Dockerfile).
+"""
+
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+import uuid
+from datetime import timedelta
+from functools import wraps
+
 from flask import (
     Flask,
+    Response,
+    flash,
+    g,
+    jsonify,
+    redirect,
     render_template,
     request,
-    redirect,
+    send_from_directory,
+    session,
     url_for,
-    flash,
-    session
 )
 
-import os
-import secrets
-from datetime import timedelta
-
-from . import display
+from . import (
+    assistant,
+    database,
+    display,
+    insights,
+    language,
+    live_news,
+    metrics,
+    multilingual,
+    neural,
+    news_search,
+    security,
+    storage,
+    stories,
+    user_store,
+)
 from .database import (
-    get_trending_news,
-    get_recommended_news,
+    TOPICS,
     authenticate_user,
-    register_user,
     get_news_by_id,
-    track_news_click
+    get_recommended_news,
+    get_trending_news,
+    historical_data,
+    record_impressions,
+    register_user,
+    track_news_click,
 )
 
 
-# ============================================================
-# PROJECT PATHS
-# ============================================================
+REQUEST_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
+SLOW_REQUEST_SECONDS = 1.0
 
-BASE_DIR = os.path.dirname(
-    os.path.dirname(
-        os.path.abspath(__file__)
-    )
+# API keys for the news assistant, when running locally.
+assistant.load_local_env()
+
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO"),
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
-
-TEMPLATE_DIR = os.path.join(
-    BASE_DIR,
-    "frontend",
-    "templates"
-)
-
-STATIC_DIR = os.path.join(
-    BASE_DIR,
-    "frontend",
-    "static"
-)
+logger = logging.getLogger("newssphere")
 
 
 # ============================================================
-# FLASK APP
+# PATHS AND APP
 # ============================================================
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 app = Flask(
     __name__,
-    template_folder=TEMPLATE_DIR,
-    static_folder=STATIC_DIR,
-    static_url_path="/static"
+    template_folder=os.path.join(BASE_DIR, "frontend", "templates"),
+    static_folder=os.path.join(BASE_DIR, "frontend", "static"),
+    static_url_path="/static",
 )
-
-
-# ============================================================
-# CONFIGURATION
-# ============================================================
 
 SECRET_KEY_PATH = os.path.join(BASE_DIR, "data", ".secret_key")
 
@@ -86,341 +110,652 @@ def load_secret_key():
     key = secrets.token_hex(32)
 
     try:
+        os.makedirs(os.path.dirname(SECRET_KEY_PATH), exist_ok=True)
         with open(SECRET_KEY_PATH, "w", encoding="utf-8") as f:
             f.write(key)
     except OSError as e:
-        print(f"Could not save the secret key, logins end on restart: {e}")
+        logger.warning("Could not save the secret key, logins end on restart: %s", e)
 
     return key
 
 
 app.secret_key = load_secret_key()
-display.register(app)
+app.permanent_session_lifetime = timedelta(days=7)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 
-app.permanent_session_lifetime = timedelta(
-    minutes=30
+# Behind a proxy (Hugging Face, a load balancer) every request comes from
+# the proxy's address; the reader's address is in X-Forwarded-For. Trust
+# that header only from as many proxies as are configured, so readers
+# cannot set their own address to get around the login limit.
+TRUSTED_PROXIES = int(os.environ.get("TRUSTED_PROXIES", "1" if os.environ.get("SPACE_ID") else "0"))
+
+if TRUSTED_PROXIES:
+    from werkzeug.middleware.proxy_fix import ProxyFix
+
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=TRUSTED_PROXIES, x_proto=TRUSTED_PROXIES)
+
+if os.environ.get("SPACE_ID"):
+    # On Hugging Face the site is shown inside a page of huggingface.co,
+    # where the browser only sends the login cookie if it allows this.
+    app.config.update(SESSION_COOKIE_SAMESITE="None", SESSION_COOKIE_SECURE=True)
+
+if os.environ.get("NEWSSPHERE_WARM_UP"):
+    # Load the data and the model before the first visitor needs them.
+    threading.Thread(
+        target=lambda: (historical_data(), neural.recommender(),
+                        database.warm_up(live_news.load())),
+        daemon=True
+    ).start()
+
+display.register(app)
+app.jinja_env.globals["csrf_token"] = security.csrf_token
+app.jinja_env.globals["TOPICS"] = list(TOPICS)
+
+logins = security.LoginLimiter()
+# Accounts made from one address in an hour, counted on success. Load
+# tests, which sign up many readers from one machine, raise it.
+signups = security.LoginLimiter(
+    attempts=int(os.environ.get("SIGNUPS_PER_HOUR", "5")), window=3600
 )
+timings = insights.Timings()
+request_metrics = metrics.Metrics()
 
 
 # ============================================================
-# HOME
+# EVERY REQUEST
+# ============================================================
+
+@app.before_request
+def before_request():
+    g.started = time.perf_counter()
+    # A request id links the log lines of one request, and is returned to
+    # the browser so a reported problem can be found in the logs.
+    incoming = request.headers.get("X-Request-ID", "")
+    g.request_id = incoming if REQUEST_ID.fullmatch(incoming) else uuid.uuid4().hex[:16]
+    security.check_csrf()
+
+
+@app.after_request
+def after_request(response):
+    if request.endpoint and request.endpoint != "static" and "started" in g:
+        seconds = time.perf_counter() - g.started
+        timings.add(request.endpoint, seconds)
+        request_metrics.observe(
+            request.endpoint, request.method, response.status_code, seconds
+        )
+
+        if seconds > SLOW_REQUEST_SECONDS:
+            logger.warning(
+                "Slow request %s %s: %.0f ms (request %s)",
+                request.method, request.path, 1000 * seconds, g.get("request_id"),
+            )
+
+    if "request_id" in g:
+        response.headers["X-Request-ID"] = g.request_id
+
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+
+    return response
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if "user_id" not in session:
+            return redirect(url_for("login"))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def recommendations_for(user_id):
+    """
+    Recommendations, recorded as shown. An error is logged, not shown.
+    """
+
+    try:
+        articles = get_recommended_news(user_id)
+    except Exception:
+        logger.exception("Recommendations failed for %s", user_id)
+        return []
+
+    try:
+        record_impressions(user_id, articles)
+    except Exception:
+        logger.exception("Could not record impressions")
+
+    return articles
+
+
+# ============================================================
+# PAGES
 # ============================================================
 
 @app.route("/")
+@login_required
 def home():
-
-    if "user_id" not in session:
-        return redirect(url_for("login"))
-
-    user_id = str(session["user_id"])
-
     try:
-        trending_news = get_trending_news()
-    except Exception as e:
-        print(f"Error loading trending news: {e}")
+        trending_news = get_trending_news(
+            languages=database.reader_languages(session["user_id"])
+        )
+    except Exception:
+        logger.exception("Trending news failed")
         trending_news = []
-
-    try:
-        recommended_news = get_recommended_news(user_id)
-    except Exception as e:
-        print(f"Error loading recommendations: {e}")
-        recommended_news = []
 
     return render_template(
         "index.html",
         news=trending_news,
-        recommendations=recommended_news
+        recommendations=recommendations_for(session["user_id"]),
     )
 
 
+@app.route("/recommendations")
+@login_required
+def recommendations():
+    return render_template(
+        "index.html",
+        news=None,
+        recommendations=recommendations_for(session["user_id"]),
+    )
+
+
+@app.route("/news/<news_id>")
+@login_required
+def news_detail(news_id):
+    try:
+        article = get_news_by_id(news_id)
+    except Exception:
+        logger.exception("Could not load article %s", news_id)
+        article = None
+
+    if article is None:
+        return render_template("404.html"), 404
+
+    try:
+        track_news_click(session["user_id"], news_id)
+    except Exception:
+        logger.exception("Could not record a click")
+
+    story = None
+
+    try:
+        story = database.current_stories().of_article.get(news_id)
+    except Exception:
+        logger.exception("Could not find the story of %s", news_id)
+
+    return render_template("news_detail.html", article=article, story=story)
+
+
 # ============================================================
-# LOGIN
+# STORIES, TRENDS AND THE DIGEST
 # ============================================================
+
+def story_or_404(story_id):
+    story = database.current_stories().find(story_id)
+
+    if story is not None and story.id != story_id and request.method == "GET":
+        # An old link: show the story under its current address.
+        return None, redirect(url_for(request.endpoint, story_id=story.id))
+
+    if story is None:
+        return None, (render_template(
+            "error.html",
+            title="Story not found",
+            message="This story is no longer in the news. Stories are kept for a week.",
+        ), 404)
+
+    return story, None
+
+
+@app.route("/stories")
+@login_required
+def stories_page():
+    category = request.args.get("category") or None
+    grouped = database.current_stories()
+    languages = database.reader_languages(session["user_id"])
+    shown = [
+        story for story in grouped.multi_source()
+        if (category is None or story.category == category)
+        and story.language in languages
+    ][:30]
+
+    return render_template(
+        "stories.html",
+        stories=shown,
+        categories=sorted({story.category for story in grouped.multi_source()}),
+        category=category,
+        followed=database.followed(session["user_id"], grouped),
+        total=len(grouped.all),
+        articles=sum(story.size for story in grouped.all),
+    )
+
+
+@app.route("/stories/<story_id>")
+@login_required
+def story_page(story_id):
+    story, error = story_or_404(story_id)
+
+    if error:
+        return error
+
+    following = database.is_followed(session["user_id"], story)
+
+    if following:
+        database.mark_seen(session["user_id"], story)
+
+    return render_template(
+        "story.html",
+        story=story,
+        coverage=stories.compare_coverage(story),
+        timeline=stories.timeline(story),
+        following=following,
+    )
+
+
+@app.route("/stories/<story_id>/follow", methods=["POST"])
+@login_required
+def follow_story(story_id):
+    story, error = story_or_404(story_id)
+
+    if error:
+        return error
+
+    if request.form.get("action") == "unfollow":
+        database.unfollow(session["user_id"], story)
+        flash("You no longer follow this story.")
+    else:
+        database.follow(session["user_id"], story)
+        flash("Following. New reports will show in your digest.")
+
+    return redirect(url_for("story_page", story_id=story.id))
+
+
+@app.route("/trends")
+@login_required
+def trends():
+    grouped = database.current_stories()
+    days, topics = stories.topic_trends(grouped.all)
+    peak = max([max(t["counts"]) for t in topics.values()] or [1]) or 1
+
+    return render_template("trends.html", days=days, topics=topics, peak=peak)
+
+
+@app.route("/search")
+@login_required
+def search():
+    query = request.args.get("q", "").strip()[:200]
+    results = []
+
+    if query:
+        grouped = database.current_stories()
+        results = news_search.index_for(grouped).search(query, limit=20)
+
+    return render_template("search.html", query=query, results=results)
+
+
+# ============================================================
+# NEWS ASSISTANT
+# ============================================================
+
+def start_of_day():
+    return time.time() - time.time() % 86400
+
+
+def questions_left(user_id):
+    since = start_of_day()
+    return max(0, min(
+        assistant.QUESTIONS_PER_USER_PER_DAY
+        - user_store.questions_since(since, user_id),
+        assistant.QUESTIONS_PER_DAY - user_store.questions_since(since),
+    ))
+
+
+def stored_turns(user_id):
+    """
+    The conversation, with each answer's JSON read back.
+    """
+
+    turns = []
+
+    for row in user_store.conversation(user_id):
+        answer = json.loads(row["answer"]) if row["answer"] else None
+        turns.append({**row, "answer": answer})
+
+    return turns
+
+
+@app.context_processor
+def data_saver():
+    """
+    Phones with data saver on send "Save-Data: on": no photos then, the
+    topic drawings only.
+    """
+
+    return {"save_data": request.headers.get("Save-Data", "").lower() == "on"}
+
+
+@app.template_filter("answer_html")
+def answer_html(answer, turn):
+    """
+    An answer as safe HTML: text escaped, **bold** and "* " list lines
+    shown properly, citations as numbered links to the sources.
+    """
+
+    from markupsafe import Markup, escape
+
+    parts = []
+
+    for segment in answer["segments"]:
+        parts.append(str(escape(segment["text"])))
+        parts.extend(f"\x00{number}\x00" for number in segment["sources"])
+
+    html = "".join(parts)
+    html = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", html)
+    html = re.sub(r"(?m)^[ \t]*[*-][ \t]+", "\u2022 ", html)
+
+    def cite(match):
+        number = int(match.group(1))
+        title = escape(answer["sources"][number - 1]["title"])
+        return (f'<a class="cite" href="#source-{turn}-{number}" '
+                f'title="{title}">{number}</a>')
+
+    return Markup(re.sub("\x00(\\d+)\x00", cite, html))
+
+
+@app.route("/assistant", methods=["GET", "POST"])
+@login_required
+def assistant_page():
+    user_id = session["user_id"]
+
+    if request.method == "POST":
+        question = request.form.get("question", "").strip()
+
+        if not question:
+            return redirect(url_for("assistant_page"))
+
+        question = question[:assistant.MAX_QUESTION_CHARS]
+
+        if not assistant.configured():
+            flash("The assistant is not set up on this site.")
+        elif questions_left(user_id) <= 0:
+            flash("You have used today's questions. The assistant is free, "
+                  "so each reader has a daily limit; it resets at midnight UTC.")
+        else:
+            ask_and_store(user_id, question)
+
+        return redirect(url_for("assistant_page") + "#latest")
+
+    return render_template(
+        "assistant.html",
+        turns=stored_turns(user_id),
+        ready=assistant.configured(),
+        provider=assistant.provider(),
+        left=questions_left(user_id),
+        limit=assistant.QUESTIONS_PER_USER_PER_DAY,
+    )
+
+
+def ask_and_store(user_id, question):
+    history = [
+        {"question": turn["question"], "answer": answer_text(turn["answer"])}
+        for turn in stored_turns(user_id) if turn["answer"]
+    ]
+    grouped = database.current_stories()
+    found = [
+        story for story, _ in
+        news_search.index_for(grouped).search(question, limit=assistant.SOURCES)
+    ]
+
+    try:
+        result = assistant.ask(question, found, history)
+    except assistant.AssistantError as e:
+        user_store.log_question(user_id, question, error=str(e))
+        return
+    except Exception:
+        logger.exception("Assistant failed")
+        user_store.log_question(
+            user_id, question, error="Something went wrong. Please try again."
+        )
+        return
+
+    answer = {
+        "segments": result["segments"],
+        "sources": [
+            {"id": story.id, "title": story.title,
+             "publishers": story.publishers[:4], "reports": story.size}
+            for story in result["sources"]
+        ],
+    }
+    user_store.log_question(
+        user_id, question, answer=json.dumps(answer), model=result["model"],
+        input_tokens=result["input_tokens"], output_tokens=result["output_tokens"],
+    )
+
+
+def answer_text(answer):
+    return "".join(segment["text"] for segment in answer["segments"]) if answer else ""
+
+
+@app.route("/assistant/clear", methods=["POST"])
+@login_required
+def clear_assistant():
+    user_store.clear_conversation(session["user_id"])
+    return redirect(url_for("assistant_page"))
+
+
+@app.route("/digest")
+@login_required
+def digest():
+    try:
+        content = database.daily_digest(session["user_id"])
+    except Exception:
+        logger.exception("Digest failed for %s", session["user_id"])
+        content = {"top": [], "followed": [], "big": []}
+
+    return render_template("digest.html", digest=content)
+
+
+@app.route("/topics", methods=["GET", "POST"])
+@login_required
+def topics():
+    if request.method == "POST":
+        user_store.set_topics(session["user_id"], chosen_topics())
+        user_store.set_languages(
+            session["user_id"],
+            language.clean_choice(request.form.getlist("languages")),
+        )
+        flash("Your topics and languages are saved.")
+        return redirect(url_for("recommendations"))
+
+    return render_template(
+        "topics.html",
+        chosen=set(user_store.get_topics(session["user_id"])),
+        languages=language.LANGUAGES,
+        chosen_languages=database.reader_languages(session["user_id"]),
+        multilingual=multilingual.available(),
+    )
+
+
+@app.route("/insights")
+def insights_page():
+    return render_template(
+        "insights.html",
+        offline=insights.offline_results(),
+        online=insights.online_results(),
+        timings=timings.summary(),
+        health=health_status(),
+    )
+
+
+@app.route("/insights/diversity.png")
+def diversity_chart():
+    return send_from_directory(insights.RESULTS_DIR, "diversity.png")
+
+
+# ============================================================
+# ACCOUNTS
+# ============================================================
+
+def chosen_topics():
+    return [topic for topic in request.form.getlist("topics") if topic in TOPICS]
+
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-
-    # Already logged in
-    if request.method == "GET" and "user_id" in session:
-        return redirect(url_for("home"))
-
-    # Login form submitted
-    if request.method == "POST":
-
-        username = request.form.get(
-            "username",
-            ""
-        ).strip()
-
-        password = request.form.get(
-            "password",
-            ""
-        )
-
-        # Validate input
-        if not username or not password:
-
-            flash(
-                "Please enter username and password."
-            )
-
-            return redirect(url_for("login"))
-
-        # Authenticate
-        try:
-
-            user = authenticate_user(
-                username,
-                password
-            )
-
-        except Exception as e:
-
-            print(f"Login error: {e}")
-            user = None
-
-        # Successful login
-        if user:
-
-            if isinstance(user, dict):
-
-                user_id = (
-                    user.get("user_id")
-                    or user.get("User_ID")
-                    or user.get("id")
-                    or user.get("username")
-                    or user.get("Username")
-                    or username
-                )
-
-                session["username"] = (
-                    user.get("username")
-                    or user.get("Username")
-                    or username
-                )
-
-            else:
-
-                user_id = str(user)
-                session["username"] = username
-
-            session.permanent = True
-            session["user_id"] = str(user_id)
-
-            print(
-                f"User logged in: {session['user_id']}"
-            )
-
+    if request.method == "GET":
+        if "user_id" in session:
             return redirect(url_for("home"))
+        return render_template("login.html")
 
-        # Failed login
-        flash(
-            "Invalid username or password."
-        )
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+    keys = ("user:" + username.lower(), "address:" + (request.remote_addr or ""))
 
+    if not username or not password:
+        flash("Please enter username and password.")
         return redirect(url_for("login"))
 
-    return render_template("login.html")
+    if logins.blocked(*keys):
+        request_metrics.count("login_refused")
+        logger.warning("Too many failed logins for %s", username)
+        flash("Too many failed attempts. Please wait a few minutes.")
+        return redirect(url_for("login"))
 
+    try:
+        user = authenticate_user(username, password)
+    except Exception:
+        logger.exception("Login failed with an error")
+        user = None
 
-# ============================================================
-# SIGN UP
-# ============================================================
+    if not user:
+        request_metrics.count("login_failed")
+        logins.failed(*keys)
+        flash("Invalid username or password.")
+        return redirect(url_for("login"))
+
+    logins.succeeded(*keys)
+    session.clear()
+    session.permanent = True
+    session["user_id"] = session["username"] = str(user)
+    logger.info("User logged in: %s", user)
+
+    return redirect(url_for("home"))
+
 
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
+    if request.method == "GET":
+        return render_template("signup.html")
 
-    if request.method == "POST":
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
 
-        username = request.form.get(
-            "username",
-            ""
-        ).strip()
+    address = "address:" + (request.remote_addr or "")
 
-        password = request.form.get(
-            "password",
-            ""
-        )
-
-        confirm_password = request.form.get(
-            "confirm_password",
-            ""
-        )
-
-        # Validate
-        if not username or not password:
-
-            flash(
-                "Username and password are required."
-            )
-
-            return redirect(url_for("signup"))
-
-        # Confirm password
-        if password != confirm_password:
-
-            flash(
-                "Passwords do not match."
-            )
-
-            return redirect(url_for("signup"))
-
-        # Register
+    if not username or not password:
+        flash("Username and password are required.")
+    elif signups.blocked(address):
+        request_metrics.count("signup_refused")
+        flash("Too many accounts created from here. Please try again later.")
+    elif password != request.form.get("confirm_password", ""):
+        flash("Passwords do not match.")
+    else:
         try:
-
-            result = register_user(
-                username,
-                password
-            )
-
-            if result:
-
-                flash(
-                    "Account created successfully. "
-                    "Please log in."
-                )
-
+            if register_user(username, password):
+                signups.failed(address)  # Counts accounts made, not failures.
+                request_metrics.count("signup")
+                user_store.set_topics(username, chosen_topics())
+                flash("Account created successfully. Please log in.")
                 return redirect(url_for("login"))
 
-            flash(
-                "That username is not available."
-            )
+            flash("That username is not available.")
+        except Exception:
+            logger.exception("Signup failed")
+            flash("Unable to create account.")
 
-        except Exception as e:
-
-            print(f"Signup error: {e}")
-
-            flash(
-                "Unable to create account."
-            )
-
-        return redirect(url_for("signup"))
-
-    return render_template("signup.html")
+    return redirect(url_for("signup"))
 
 
-# ============================================================
-# LOGOUT
-# ============================================================
-
-@app.route("/logout")
+@app.route("/logout", methods=["POST"])
 def logout():
-
-    username = session.get(
-        "username",
-        session.get("user_id", "Unknown")
-    )
-
+    logger.info("User logged out: %s", session.get("user_id", "unknown"))
     session.clear()
-
-    print(
-        f"User logged out: {username}"
-    )
-
     return redirect(url_for("login"))
 
 
 # ============================================================
-# RECOMMENDATIONS
+# HEALTH
 # ============================================================
 
-@app.route("/recommendations")
-def recommendations():
+def health_status():
+    """
+    Whether the data and model are loaded. Does not load them.
+    """
 
-    if "user_id" not in session:
-        return redirect(url_for("login"))
+    data_loaded = database._load_historical_data.cache_info().currsize > 0
+    model = None
 
-    user_id = str(session["user_id"])
+    if neural._load.cache_info().currsize > 0:
+        recommender = neural.recommender()
+        model = "hybrid" if recommender is None else recommender.name
 
-    try:
-
-        recommended_news = get_recommended_news(
-            user_id
-        )
-
-    except Exception as e:
-
-        print(
-            f"Recommendation error: {e}"
-        )
-
-        recommended_news = []
-
-    return render_template(
-        "index.html",
-        news=None,
-        recommendations=recommended_news
-    )
+    return {
+        "status": "ok",
+        "data_loaded": data_loaded,
+        "model": model or "not loaded yet",
+        "live_articles": len(live_news.load().rows),
+        "database": storage.describe(),
+        "uptime_seconds": round(time.time() - timings.started),
+    }
 
 
-# ============================================================
-# NEWS DETAIL
-# ============================================================
+@app.route("/healthz")
+def healthz():
+    return jsonify(health_status())
 
-@app.route("/news/<news_id>")
-def news_detail(news_id):
 
-    if "user_id" not in session:
-        return redirect(url_for("login"))
+@app.route("/metrics")
+def metrics_page():
+    """
+    Prometheus metrics. No reader data, only counts and times. Set
+    METRICS_TOKEN to require "Authorization: Bearer <token>".
+    """
 
-    try:
+    token = os.environ.get("METRICS_TOKEN")
 
-        article = get_news_by_id(
-            news_id
-        )
+    if token and not hmac.compare_digest(
+        request.headers.get("Authorization", ""), "Bearer " + token
+    ):
+        return Response("Unauthorized\n", status=401, mimetype="text/plain")
 
-    except Exception as e:
+    live = live_news.load()
+    status = health_status()
+    body = request_metrics.render({
+        "live_articles": ("Live articles loaded.", len(live.rows)),
+        "uptime_seconds": ("Seconds since start.", status["uptime_seconds"]),
+        "model_loaded": ("1 when the recommender model is loaded.",
+                         int(status["model"] != "not loaded yet")),
+        "live_news_age_seconds": ("Seconds since the live news was saved.",
+                                  round(live_news.age_seconds())),
+    })
 
-        print(
-            f"Error loading article: {e}"
-        )
-
-        article = None
-
-    if article is None:
-        return render_template(
-            "404.html"
-        ), 404
-
-    try:
-
-        track_news_click(
-            session["user_id"],
-            news_id
-        )
-
-    except Exception as e:
-
-        print(
-            f"Error tracking news click: {e}"
-        )
-
-    return render_template(
-        "news_detail.html",
-        article=article
-    )
+    return Response(body, mimetype="text/plain; version=0.0.4")
 
 
 # ============================================================
-# 404
+# ERRORS
 # ============================================================
 
 @app.errorhandler(404)
 def page_not_found(error):
-
-    return render_template(
-        "404.html"
-    ), 404
+    return render_template("404.html"), 404
 
 
-# ============================================================
-# RUN
-# ============================================================
+@app.errorhandler(400)
+def bad_request(error):
+    return render_template("error.html", message=error.description), 400
+
 
 if __name__ == "__main__":
-
-    app.run(
-        host="127.0.0.1",
-        port=5000,
-        debug=True
-    )
+    app.run(host="127.0.0.1", port=5000, debug=True)

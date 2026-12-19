@@ -12,9 +12,11 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from . import language
 from .content_based import ArticleIndex
 from .live_embeddings import LiveEmbedder
 from .news_fetcher import fetch_live_news
+from .rss import fetch_rss_news
 
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,10 @@ REFRESH_SECONDS = 60 * 60
 RETRY_SECONDS = 5 * 60
 MAX_AGE_DAYS = 7
 ARTICLES_PER_CATEGORY = 10
+ARTICLES_PER_FEED = 12
+# The newest ones are kept. Every live article is encoded by the model
+# (about 13 ms each on a CPU) and compared with the others in stories.py.
+MAX_ARTICLES = 1500
 
 
 @dataclass
@@ -51,6 +57,7 @@ _cache_key = None
 
 _refresh_lock = threading.Lock()
 _next_refresh = 0.0
+_warm_up_hooks = []
 _embedder = None
 
 
@@ -69,6 +76,13 @@ def parse_dates(dates):
 
 def _modified(path):
     return os.stat(path).st_mtime_ns if os.path.exists(path) else None
+
+
+def age_seconds():
+    """Seconds since the live news was saved, or 0 if there is none."""
+
+    modified = _modified(LIVE_NEWS_PATH)
+    return max(0.0, time.time() - modified / 1e9) if modified else 0.0
 
 
 def load():
@@ -94,13 +108,18 @@ def _read():
     except (FileNotFoundError, pd.errors.EmptyDataError):
         return LiveNews()
 
-    articles = articles.dropna(subset=["News_ID", "Title"])
-
     try:
         with open(LIVE_EMBEDDINGS_PATH, "rb") as f:
             embeddings = pickle.load(f)
     except FileNotFoundError:
         embeddings = {}
+
+    return make_live_news(articles, embeddings)
+
+
+def make_live_news(articles, embeddings):
+    articles = articles.dropna(subset=["News_ID", "Title"])
+    articles = with_language(articles)
 
     # An all-zero embedding means that no similar article was found.
     usable = [
@@ -131,6 +150,25 @@ def _read():
 # REFRESH
 # ============================================================
 
+def with_language(articles):
+    """
+    Every article tagged "en" or "hi" (language.py). Google News and
+    older saved articles have no tag yet.
+    """
+
+    if articles.empty:
+        return articles
+
+    detected = articles["Title"].map(language.detect)
+
+    if "Language" in articles:
+        detected = articles["Language"].where(
+            articles["Language"].isin(list(language.LANGUAGES)), detected
+        )
+
+    return articles.assign(Language=detected)
+
+
 def merge_articles(saved, fetched, now=None):
     """
     Add newly fetched articles and drop the ones that are too old.
@@ -151,6 +189,10 @@ def merge_articles(saved, fetched, now=None):
         merged
         .drop_duplicates(subset=["News_ID"])
         .drop_duplicates(subset=["Title"])
+        .assign(_date=lambda frame: parse_dates(frame["Published_Date"]))
+        .sort_values("_date", ascending=False, na_position="last")
+        .head(MAX_ARTICLES)
+        .drop(columns="_date")
         .reset_index(drop=True)
     )
 
@@ -163,13 +205,21 @@ def refresh(historical_news, embedding_rows, embeddings):
 
     global _embedder
 
-    fetched = fetch_live_news(max_per_category=ARTICLES_PER_CATEGORY)
+    # Google News, and the publishers' own feeds (rss.py) so that most
+    # events are covered by several publishers.
+    fetched = pd.concat(
+        [
+            fetch_live_news(max_per_category=ARTICLES_PER_CATEGORY),
+            fetch_rss_news(per_feed=ARTICLES_PER_FEED),
+        ],
+        ignore_index=True,
+    )
 
     if fetched.empty:
         return False
 
     saved = load()
-    articles = merge_articles(saved.articles, fetched)
+    articles = merge_articles(saved.articles, with_language(fetched))
 
     if _embedder is None:
         _embedder = LiveEmbedder(
@@ -195,13 +245,57 @@ def refresh(historical_news, embedding_rows, embeddings):
 
     articles.to_csv(LIVE_NEWS_PATH + ".tmp", index=False)
 
+    # Prepare everything the pages need (story groups, search index,
+    # article vectors) before readers see the new news, so no request has
+    # to wait while it is built.
+    fresh = make_live_news(articles.reset_index(drop=True), live_embeddings)
+    started = time.monotonic()
+
+    for hook in _warm_up_hooks:
+        try:
+            hook(fresh)
+        except Exception:
+            logger.exception("Warming up the new live news failed")
+
+    global _cache, _cache_key
+
     with _lock:
         os.replace(LIVE_EMBEDDINGS_PATH + ".tmp", LIVE_EMBEDDINGS_PATH)
         os.replace(LIVE_NEWS_PATH + ".tmp", LIVE_NEWS_PATH)
+        _cache = fresh
+        _cache_key = (_modified(LIVE_NEWS_PATH), _modified(LIVE_EMBEDDINGS_PATH))
 
-    logger.info("Live news refreshed: %d articles", len(articles))
+    logger.info(
+        "Live news refreshed: %d articles, prepared in %.1fs",
+        len(articles), time.monotonic() - started,
+    )
 
     return True
+
+
+def on_new_live_news(hook):
+    """
+    Register hook(live_news) to run on fetched news before it is shown.
+    """
+
+    if hook not in _warm_up_hooks:
+        _warm_up_hooks.append(hook)
+
+
+def first_refresh_due(now=None):
+    """
+    When the first refresh after a start is due: now, unless the saved
+    news is less than REFRESH_SECONDS old. Restarts do not refetch.
+    """
+
+    now = time.monotonic() if now is None else now
+    modified = _modified(LIVE_NEWS_PATH)
+
+    if not modified:
+        return now
+
+    age = max(0.0, time.time() - modified / 1e9)  # _modified is in nanoseconds.
+    return now + max(0.0, REFRESH_SECONDS - age)
 
 
 def refresh_in_background(*historical):
@@ -210,6 +304,9 @@ def refresh_in_background(*historical):
     """
 
     global _next_refresh
+
+    if _next_refresh == 0.0:
+        _next_refresh = first_refresh_due()
 
     if time.monotonic() < _next_refresh:
         return

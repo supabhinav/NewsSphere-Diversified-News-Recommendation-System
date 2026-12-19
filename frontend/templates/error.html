@@ -1,7 +1,11 @@
-<header class="bg-[#0a0a0a] border-b border-[#2d2d2d]">
-    <div class="max-w-7xl mx-auto py-6 px-4 sm:px-6 lg:px-8">
-        <h1 class="text-3xl font-bold text-white">
-            Page Not Found
-        </h1>
-    </div>
-</header>
+{% extends "base.html" %}
+
+{% block title %}{{ title or "Something went wrong" }} | NewsSphere{% endblock %}
+
+{% block content %}
+<div class="empty">
+    <h1>{{ title or "Something went wrong" }}</h1>
+    <p>{{ message or "Please go back and try again." }}</p>
+    <a class="button" href="{{ url_for('home') }}">Back to top stories</a>
+</div>
+{% endblock %}

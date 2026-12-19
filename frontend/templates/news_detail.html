@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_article.html" import art, meta %}
+{% from "_article.html" import art, meta with context %}
 
 {% block title %}{{ article|headline }} | NewsSphere{% endblock %}
 
@@ -16,6 +16,13 @@
     <a class="button" href="{{ article.URL }}" target="_blank" rel="noopener noreferrer">
         Read the full story{% if article.Publisher %} at {{ article.Publisher }}{% endif %}
     </a>
+    {% endif %}
+    {% if story and story.size > 1 %}
+    <aside class="story-link">
+        <h2>Part of a developing story</h2>
+        <p>{{ story.size }} reports from {{ story.publishers|length }} publisher{{ 's' if story.publishers|length != 1 }}{% if story.first %}, since {{ story.first.strftime('%d %b %H:%M') }} UTC{% endif %}.</p>
+        <a class="button button-quiet" href="{{ url_for('story_page', story_id=story.id) }}">Compare the coverage and follow the story</a>
+    </aside>
     {% endif %}
 </article>
 {% endblock %}

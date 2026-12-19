@@ -73,7 +73,8 @@ def summary(article):
     that starts with the article's own title; that is not a summary.
     """
 
-    text = str(article.get("Description") or "")
+    text = article.get("Description")
+    text = text.strip() if isinstance(text, str) else ""
 
     return "" if text.startswith(headline(article)) else text
 

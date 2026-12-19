@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block title %}Developing stories | NewsSphere{% endblock %}
+
+{% macro story_item(story, new=0) %}
+<li class="story-item">
+    <p class="category">{{ story.category|title }}{% if new %} <span class="badge">{{ new }} new</span>{% endif %}</p>
+    <h3><a href="{{ url_for('story_page', story_id=story.id) }}">{{ story.title }}</a></h3>
+    <p class="meta">
+        <span>{{ story.size }} reports, {{ story.publishers|length }} publishers</span>
+        {% if story.last %}<time>updated {{ story.last.strftime('%d %b %H:%M') }} UTC</time>{% endif %}
+    </p>
+    <p class="publishers">{{ story.publishers[:5]|join(', ') }}{% if story.publishers|length > 5 %} and {{ story.publishers|length - 5 }} more{% endif %}</p>
+</li>
+{% endmacro %}
+
+{% block content %}
+<section aria-labelledby="stories-heading">
+    <div class="section-header">
+        <h1 id="stories-heading">Developing stories</h1>
+        <p>Reports of the same event from different publishers, grouped together. {{ articles }} live articles form {{ total }} stories.</p>
+    </div>
+
+    {% if followed %}
+    <h2>Stories you follow</h2>
+    <ul class="story-list">
+        {% for story, new in followed %}{{ story_item(story, new) }}{% endfor %}
+    </ul>
+    {% endif %}
+
+    <nav class="filters" aria-label="Filter by category">
+        <a href="{{ url_for('stories_page') }}" {% if not category %}aria-current="page"{% endif %}>All</a>
+        {% for name in categories %}
+        <a href="{{ url_for('stories_page', category=name) }}" {% if category == name %}aria-current="page"{% endif %}>{{ name|title }}</a>
+        {% endfor %}
+    </nav>
+
+    {% if stories %}
+    <ul class="story-list">
+        {% for story in stories %}{{ story_item(story) }}{% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty">
+        <h2>No stories yet</h2>
+        <p>Stories appear when several publishers report the same event. Live news is fetched every hour.</p>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

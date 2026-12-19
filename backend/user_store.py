@@ -1,17 +1,22 @@
 """
-User accounts (users.json) and article clicks (SQLite).
+Readers' data: accounts, clicks, chosen topics, followed stories and
+assistant questions.
+
+Kept in SQLite (accounts in users.json) by default, or in Postgres when
+DATABASE_URL is set (see storage.py); then accounts are a table too.
 """
 
 import hmac
 import json
 import os
-import sqlite3
 import threading
 import time
 from contextlib import closing
 
 import numpy as np
 from werkzeug.security import check_password_hash, generate_password_hash
+
+from . import storage
 
 
 BASE_DIR = os.path.dirname(
@@ -54,6 +59,54 @@ def save_users(users):
     os.replace(temporary_path, USERS_PATH)
 
 
+def _stored_hash(username):
+    if not storage.using_postgres():
+        return load_users().get(username)
+
+    with closing(_connect()) as connection:
+        row = connection.execute(
+            "SELECT password_hash FROM users WHERE username = ?", (username,)
+        ).fetchone()
+
+    return row[0] if row else None
+
+
+def _set_hash(username, password_hash):
+    if not storage.using_postgres():
+        users = load_users()
+        users[username] = password_hash
+        save_users(users)
+        return
+
+    with closing(_connect()) as connection, connection:
+        connection.execute(
+            "UPDATE users SET password_hash = ? WHERE username = ?",
+            (password_hash, username)
+        )
+
+
+def _add_user(username, password_hash):
+    """False if the username is taken."""
+
+    if not storage.using_postgres():
+        users = load_users()
+
+        if username in users:
+            return False
+
+        users[username] = password_hash
+        save_users(users)
+        return True
+
+    with closing(_connect()) as connection, connection:
+        # The primary key makes this safe with several processes.
+        return connection.execute(
+            "INSERT INTO users (username, password_hash, created_at) "
+            "VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            (username, password_hash, time.time())
+        ).rowcount > 0
+
+
 def authenticate(username, password):
     """
     Return True if the password is correct. Passwords saved as plain
@@ -61,8 +114,7 @@ def authenticate(username, password):
     """
 
     with _users_lock:
-        users = load_users()
-        stored = users.get(username)
+        stored = _stored_hash(username)
 
         if stored is None:
             return False
@@ -78,8 +130,7 @@ def authenticate(username, password):
         ):
             return False
 
-        users[username] = generate_password_hash(password)
-        save_users(users)
+        _set_hash(username, generate_password_hash(password))
 
         return True
 
@@ -90,15 +141,7 @@ def register(username, password):
     """
 
     with _users_lock:
-        users = load_users()
-
-        if username in users:
-            return False
-
-        users[username] = generate_password_hash(password)
-        save_users(users)
-
-        return True
+        return _add_user(username, generate_password_hash(password))
 
 
 # ============================================================
@@ -106,9 +149,19 @@ def register(username, password):
 # ============================================================
 
 def _connect():
-    os.makedirs(os.path.dirname(CLICKS_PATH), exist_ok=True)
+    connection = storage.connect(CLICKS_PATH)
 
-    connection = sqlite3.connect(CLICKS_PATH, timeout=10)
+    if storage.using_postgres():
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                username TEXT PRIMARY KEY,
+                password_hash TEXT NOT NULL,
+                created_at REAL NOT NULL
+            )
+            """
+        )
+
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS clicks (
@@ -122,14 +175,18 @@ def _connect():
         """
     )
 
+    # Databases made by earlier versions do not have these columns.
+    for column in ("title", "category"):
+        connection.add_column("clicks", column, "TEXT")
+
     return connection
 
 
-def add_click(user_id, news_id, embedding=None):
+def add_click(user_id, news_id, embedding=None, title=None, category=None):
     """
     Record that a user read an article. Returns False if it was
-    already recorded. The embedding is stored with the click because
-    live articles are eventually removed.
+    already recorded. The embedding, title and category are stored with
+    the click because live articles are eventually removed.
     """
 
     blob = (
@@ -140,10 +197,10 @@ def add_click(user_id, news_id, embedding=None):
 
     with closing(_connect()) as connection, connection:
         cursor = connection.execute(
-            "INSERT OR IGNORE INTO clicks "
-            "(user_id, news_id, clicked_at, embedding) "
-            "VALUES (?, ?, ?, ?)",
-            (user_id, news_id, time.time(), blob)
+            "INSERT INTO clicks "
+            "(user_id, news_id, clicked_at, embedding, title, category) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            (user_id, news_id, time.time(), blob, title, category)
         )
 
         return cursor.rowcount > 0
@@ -151,12 +208,13 @@ def add_click(user_id, news_id, embedding=None):
 
 def get_clicks(user_id):
     """
-    Return [(news_id, embedding or None), ...], oldest first.
+    Return [(news_id, embedding or None, article), ...], oldest first.
+    The article is a dict with the title and category.
     """
 
     with closing(_connect()) as connection:
         rows = connection.execute(
-            "SELECT news_id, embedding FROM clicks "
+            "SELECT news_id, embedding, title, category FROM clicks "
             "WHERE user_id = ? ORDER BY id",
             (user_id,)
         ).fetchall()
@@ -164,9 +222,10 @@ def get_clicks(user_id):
     return [
         (
             news_id,
-            None if blob is None else np.frombuffer(blob, dtype=np.float32)
+            None if blob is None else np.frombuffer(blob, dtype=np.float32),
+            {"Title": title, "Category": category}
         )
-        for news_id, blob in rows
+        for news_id, blob, title, category in rows
     ]
 
 
@@ -181,3 +240,386 @@ def get_click_counts():
                 "SELECT news_id, COUNT(*) FROM clicks GROUP BY news_id"
             ).fetchall()
         )
+
+
+# ============================================================
+# TOPICS CHOSEN AT SIGN-UP
+# ============================================================
+
+def _connect_topics(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS topics (
+            user_id TEXT NOT NULL,
+            topic TEXT NOT NULL,
+            PRIMARY KEY (user_id, topic)
+        )
+        """
+    )
+
+
+def set_topics(user_id, topics):
+    with closing(_connect()) as connection, connection:
+        _connect_topics(connection)
+        connection.execute("DELETE FROM topics WHERE user_id = ?", (user_id,))
+        connection.executemany(
+            "INSERT INTO topics (user_id, topic) VALUES (?, ?) ON CONFLICT DO NOTHING",
+            [(user_id, topic) for topic in topics]
+        )
+
+
+def get_topics(user_id):
+    with closing(_connect()) as connection:
+        _connect_topics(connection)
+        return [
+            topic
+            for (topic,) in connection.execute(
+                "SELECT topic FROM topics WHERE user_id = ? ORDER BY rowid",
+                (user_id,)
+            )
+        ]
+
+
+def _connect_languages(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS languages (
+            user_id TEXT NOT NULL,
+            language TEXT NOT NULL,
+            PRIMARY KEY (user_id, language)
+        )
+        """
+    )
+
+
+def set_languages(user_id, languages):
+    with closing(_connect()) as connection, connection:
+        _connect_languages(connection)
+        connection.execute("DELETE FROM languages WHERE user_id = ?", (user_id,))
+        connection.executemany(
+            "INSERT INTO languages (user_id, language) VALUES (?, ?) "
+            "ON CONFLICT DO NOTHING",
+            [(user_id, code) for code in languages]
+        )
+
+
+def get_languages(user_id):
+    """
+    The languages a reader wants news in, as saved: [] if never chosen.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_languages(connection)
+        return [
+            code
+            for (code,) in connection.execute(
+                "SELECT language FROM languages WHERE user_id = ? ORDER BY rowid",
+                (user_id,)
+            )
+        ]
+
+
+# ============================================================
+# IMPRESSIONS: WHAT WAS SHOWN, AND WHY
+# ============================================================
+
+def _connect_impressions(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS impressions (
+            id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            news_id TEXT NOT NULL,
+            shown_at REAL NOT NULL,
+            position INTEGER NOT NULL,
+            source TEXT NOT NULL
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS impressions_by_news "
+        "ON impressions (news_id)"
+    )
+
+
+def log_impressions(user_id, shown, now=None):
+    """
+    Args:
+        shown: [(news_id, source), ...] in the order displayed.
+    """
+
+    now = time.time() if now is None else now
+
+    with closing(_connect()) as connection, connection:
+        _connect_impressions(connection)
+        connection.executemany(
+            "INSERT INTO impressions "
+            "(user_id, news_id, shown_at, position, source) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [
+                (user_id, news_id, now, position, source)
+                for position, (news_id, source) in enumerate(shown)
+            ]
+        )
+
+
+# A (user, article) pair counts once, however often it was shown. It is
+# clicked if the user opened it after it was first shown.
+_SHOWN = """
+    SELECT i.user_id, i.news_id, MIN(i.shown_at) AS first_shown,
+           {group} AS grp
+    FROM impressions i
+    {where}
+    GROUP BY i.user_id, i.news_id{extra}
+"""
+
+
+def _outcomes(connection, group, where="", extra="", params=()):
+    _connect_impressions(connection)
+
+    return connection.execute(
+        f"""
+        SELECT s.grp, COUNT(*),
+               CAST(SUM(CASE WHEN EXISTS (
+                   SELECT 1 FROM clicks c
+                   WHERE c.user_id = s.user_id AND c.news_id = s.news_id
+                     AND c.clicked_at >= s.first_shown
+               ) THEN 1 ELSE 0 END) AS BIGINT)
+        FROM ({_SHOWN.format(group=group, where=where, extra=extra)}) s
+        GROUP BY s.grp
+        """,
+        params
+    ).fetchall()
+
+
+def article_outcomes(news_ids):
+    """
+    news_id -> (users shown, users who then clicked), for the bandit.
+    """
+
+    news_ids = list(news_ids)
+
+    if not news_ids:
+        return {}
+
+    marks = ",".join("?" * len(news_ids))
+
+    with closing(_connect()) as connection:
+        return {
+            news_id: (shown, clicked)
+            for news_id, shown, clicked in _outcomes(
+                connection, "i.news_id",
+                where=f"WHERE i.news_id IN ({marks})",
+                params=news_ids
+            )
+        }
+
+
+def source_outcomes():
+    """
+    source -> (pairs shown, pairs clicked). A pair shown by several
+    sources is counted for the first one.
+    """
+
+    with closing(_connect()) as connection:
+        return {
+            source: (shown, clicked)
+            for source, shown, clicked in _outcomes(
+                connection,
+                "(SELECT source FROM impressions j "
+                "WHERE j.user_id = i.user_id AND j.news_id = i.news_id "
+                "ORDER BY j.id LIMIT 1)"
+            )
+        }
+
+
+def activity():
+    """
+    Counts for the insights page.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_impressions(connection)
+        _connect_topics(connection)
+
+        def one(query):
+            return connection.execute(query).fetchone()[0]
+
+        return {
+            "readers": one("SELECT COUNT(DISTINCT user_id) FROM clicks"),
+            "clicks": one("SELECT COUNT(*) FROM clicks"),
+            "impressions": one("SELECT COUNT(*) FROM impressions"),
+            "articles_shown": one(
+                "SELECT COUNT(DISTINCT news_id) FROM impressions"
+            ),
+            "topics": dict(connection.execute(
+                "SELECT topic, COUNT(*) FROM topics GROUP BY topic "
+                "ORDER BY COUNT(*) DESC"
+            ).fetchall()),
+        }
+
+
+# ============================================================
+# FOLLOWED STORIES
+# ============================================================
+
+def _connect_follows(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS follows (
+            user_id TEXT NOT NULL,
+            news_id TEXT NOT NULL,
+            followed_at REAL NOT NULL,
+            seen_reports INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (user_id, news_id)
+        )
+        """
+    )
+
+
+def follow_story(user_id, news_id, reports, now=None):
+    """
+    A story is remembered by one of its articles, since a story's
+    articles change as it grows.
+    """
+
+    with closing(_connect()) as connection, connection:
+        _connect_follows(connection)
+        connection.execute(
+            "INSERT INTO follows VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (user_id, news_id) DO UPDATE SET "
+            "followed_at = excluded.followed_at, seen_reports = excluded.seen_reports",
+            (user_id, news_id, now or time.time(), reports)
+        )
+
+
+def unfollow_story(user_id, news_ids):
+    with closing(_connect()) as connection, connection:
+        _connect_follows(connection)
+        connection.executemany(
+            "DELETE FROM follows WHERE user_id = ? AND news_id = ?",
+            [(user_id, news_id) for news_id in news_ids]
+        )
+
+
+def followed_stories(user_id):
+    """
+    news_id -> number of reports the user has seen.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_follows(connection)
+        return dict(connection.execute(
+            "SELECT news_id, seen_reports FROM follows WHERE user_id = ? "
+            "ORDER BY followed_at DESC",
+            (user_id,)
+        ))
+
+
+def mark_story_seen(user_id, news_ids, reports):
+    with closing(_connect()) as connection, connection:
+        _connect_follows(connection)
+        connection.executemany(
+            "UPDATE follows SET seen_reports = ? WHERE user_id = ? AND news_id = ?",
+            [(reports, user_id, news_id) for news_id in news_ids]
+        )
+
+
+# ============================================================
+# NEWS ASSISTANT
+# ============================================================
+
+def _connect_assistant(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS assistant (
+            id INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            asked_at REAL NOT NULL,
+            question TEXT NOT NULL,
+            answer TEXT,
+            error TEXT,
+            model TEXT,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            cleared INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS assistant_by_time ON assistant (asked_at)"
+    )
+
+
+def log_question(user_id, question, answer=None, error=None, model=None,
+                 input_tokens=0, output_tokens=0, now=None):
+    """
+    answer: JSON text with the answer and its sources.
+    """
+
+    with closing(_connect()) as connection, connection:
+        _connect_assistant(connection)
+        connection.execute(
+            "INSERT INTO assistant (user_id, asked_at, question, answer, error, "
+            "model, input_tokens, output_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (user_id, now or time.time(), question, answer, error, model,
+             input_tokens, output_tokens)
+        )
+
+
+def questions_since(since, user_id=None):
+    """
+    Questions asked since a time, by one user or by everyone. Failed
+    ones count too, as they may still have cost something.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_assistant(connection)
+        query = "SELECT COUNT(*) FROM assistant WHERE asked_at >= ?"
+        params = [since]
+
+        if user_id is not None:
+            query += " AND user_id = ?"
+            params.append(user_id)
+
+        return connection.execute(query, params).fetchone()[0]
+
+
+def conversation(user_id, limit=10):
+    """
+    The user's recent questions, oldest first: dicts with question,
+    answer (JSON text), error and asked_at.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_assistant(connection)
+        rows = connection.execute(
+            "SELECT question, answer, error, asked_at FROM assistant "
+            "WHERE user_id = ? AND cleared = 0 ORDER BY id DESC LIMIT ?",
+            (user_id, limit)
+        ).fetchall()
+
+    return [
+        {"question": q, "answer": a, "error": e, "asked_at": t}
+        for q, a, e, t in reversed(rows)
+    ]
+
+
+def clear_conversation(user_id):
+    with closing(_connect()) as connection, connection:
+        _connect_assistant(connection)
+        connection.execute(
+            "UPDATE assistant SET cleared = 1 WHERE user_id = ?", (user_id,)
+        )
+
+
+def assistant_usage():
+    with closing(_connect()) as connection:
+        _connect_assistant(connection)
+        row = connection.execute(
+            "SELECT COUNT(*), COUNT(answer), "
+            "CAST(COALESCE(SUM(input_tokens), 0) AS BIGINT), "
+            "CAST(COALESCE(SUM(output_tokens), 0) AS BIGINT) FROM assistant"
+        ).fetchone()
+
+    return dict(zip(("questions", "answered", "input_tokens", "output_tokens"), row))

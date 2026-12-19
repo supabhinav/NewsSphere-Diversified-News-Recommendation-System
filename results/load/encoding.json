@@ -1,0 +1,9 @@
+{
+  "articles": 400,
+  "threads": 2,
+  "model": "neural (distilbert-base-uncased)",
+  "one_at_a_time_s": 7.59,
+  "batches_of_16_s": 4.67,
+  "batches_of_32_s": 4.56,
+  "batches_of_64_s": 4.57
+}

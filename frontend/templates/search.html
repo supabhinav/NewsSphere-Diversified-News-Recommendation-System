@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}{% if query %}{{ query }} | {% endif %}Search | NewsSphere{% endblock %}
+
+{% block content %}
+<section aria-labelledby="search-heading">
+    <div class="section-header">
+        <h1 id="search-heading">Search the news</h1>
+        <p>This week's live news, one result per story.</p>
+    </div>
+
+    <form method="GET" class="search-form" role="search">
+        <label for="q" class="visually-hidden">Search</label>
+        <input id="q" name="q" type="search" value="{{ query }}" maxlength="200" placeholder="For example: coal mine, IPL auction, interest rates" autofocus>
+        <button class="button" type="submit">Search</button>
+    </form>
+
+    {% if query %}
+    {% if results %}
+    <ul class="story-list">
+        {% for story, score in results %}
+        <li class="story-item">
+            <p class="category">{{ story.category|title }}</p>
+            <h3><a href="{{ url_for('story_page', story_id=story.id) if story.size > 1 else url_for('news_detail', news_id=story.articles[0].News_ID) }}">{{ story.title }}</a></h3>
+            {% if story.summary %}<p class="summary">{{ story.summary }}</p>{% endif %}
+            <p class="meta">
+                <span>{{ story.publishers[:3]|join(', ') }}{% if story.size > 1 %} · {{ story.size }} reports{% endif %}</span>
+                {% if story.last %}<time>{{ story.last.strftime('%d %b %H:%M') }} UTC</time>{% endif %}
+            </p>
+        </li>
+        {% endfor %}
+    </ul>
+    <p class="note">Want an answer instead of a list? <a href="{{ url_for('assistant_page') }}">Ask the news assistant</a>.</p>
+    {% else %}
+    <div class="empty"><p>Nothing in this week's news matches “{{ query }}”.</p></div>
+    {% endif %}
+    {% endif %}
+</section>
+{% endblock %}

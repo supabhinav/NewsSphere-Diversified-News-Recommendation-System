@@ -1,8 +1,16 @@
 {% macro art(article) %}
 {% set name = article|illustration %}
+<div class="art-frame">
 <svg class="art art-{{ name }}" aria-hidden="true" viewBox="0 0 320 180" preserveAspectRatio="xMidYMid slice">
     <use href="{{ url_for('static', filename='images/categories.svg') }}#{{ name }}"></use>
 </svg>
+{# The publisher's photo, over the illustration; loaded only when it
+   scrolls into view. If it fails, it is removed and the drawing shows. #}
+{% if not save_data and article.Image_URL is string and article.Image_URL.startswith(('https://', 'http://')) %}
+<img class="photo" src="{{ article.Image_URL }}" alt="" loading="lazy" decoding="async"
+     referrerpolicy="no-referrer" onerror="this.remove()">
+{% endif %}
+</div>
 {% endmacro %}
 
 {% macro meta(article) %}
@@ -13,13 +21,15 @@
 {% endmacro %}
 
 {% macro card(article, variant='') %}
-<article class="card {{ variant }}">
+<article class="card {{ variant }}"{% if article.Language == 'hi' %} lang="hi"{% endif %}>
     {{ art(article) }}
     <div class="card-text">
         <p class="category">{{ (article.Category or 'News')|title }}</p>
         <h3><a href="{{ url_for('news_detail', news_id=article.News_ID) }}">{{ article|headline }}</a></h3>
         {% if article|summary %}<p class="summary">{{ article|summary }}</p>{% endif %}
         {{ meta(article) }}
+        {% if article.Story_ID and article.Story_Publishers and article.Story_Publishers > 1 %}<p class="coverage"><a href="{{ url_for('story_page', story_id=article.Story_ID) }}">Covered by {{ article.Story_Publishers }} publishers: compare</a></p>{% endif %}
+        {% if article.Reason %}<p class="reason{% if article.Source == 'explore' %} reason-explore{% endif %}">{{ article.Reason }}</p>{% endif %}
     </div>
 </article>
 {% endmacro %}

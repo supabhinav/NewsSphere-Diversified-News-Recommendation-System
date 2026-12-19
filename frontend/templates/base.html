@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#11181f" media="(prefers-color-scheme: dark)">
     <title>{% block title %}NewsSphere{% endblock %}</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
@@ -22,22 +24,45 @@
                {% if request.endpoint == 'home' %}aria-current="page"{% endif %}>Top stories</a>
             <a href="{{ url_for('recommendations') }}"
                {% if request.endpoint == 'recommendations' %}aria-current="page"{% endif %}>For you</a>
+            <a href="{{ url_for('digest') }}"
+               {% if request.endpoint == 'digest' %}aria-current="page"{% endif %}>Digest</a>
+            <a href="{{ url_for('stories_page') }}"
+               {% if request.endpoint in ('stories_page', 'story_page') %}aria-current="page"{% endif %}>Stories</a>
+            <a href="{{ url_for('trends') }}"
+               {% if request.endpoint == 'trends' %}aria-current="page"{% endif %}>Trends</a>
+            <a href="{{ url_for('assistant_page') }}"
+               {% if request.endpoint == 'assistant_page' %}aria-current="page"{% endif %}>Ask</a>
+            <a href="{{ url_for('search') }}"
+               {% if request.endpoint == 'search' %}aria-current="page"{% endif %}>Search</a>
+            <a href="{{ url_for('topics') }}"
+               {% if request.endpoint == 'topics' %}aria-current="page"{% endif %}>Topics</a>
+            <a href="{{ url_for('insights_page') }}"
+               {% if request.endpoint == 'insights_page' %}aria-current="page"{% endif %}>Insights</a>
         </nav>
 
         <div class="account">
             <span class="account-name">{{ session.get('username') }}</span>
-            <a class="button button-quiet" href="{{ url_for('logout') }}">Log out</a>
+            <form method="POST" action="{{ url_for('logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="button button-quiet" type="submit">Log out</button>
+            </form>
         </div>
         {% endif %}
     </div>
 </header>
 
 <main class="wrap" id="main">
+    {% for message in get_flashed_messages() %}
+    <p class="notice" role="status">{{ message }}</p>
+    {% endfor %}
     {% block content %}{% endblock %}
 </main>
 
 <footer class="site-footer">
-    <div class="wrap">NewsSphere: personalized news, broader perspectives.</div>
+    <div class="wrap footer-row">
+        <span>NewsSphere: personalized news, broader perspectives.</span>
+        <span class="credit">Made by <strong>Abhinav Jha</strong></span>
+    </div>
 </footer>
 {% endblock %}
 </body>

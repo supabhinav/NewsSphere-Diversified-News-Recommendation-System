@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}Topics and languages | NewsSphere{% endblock %}
+
+{% block content %}
+<section aria-labelledby="topics-heading">
+    <div class="section-header">
+        <h1 id="topics-heading">Your topics and languages</h1>
+        <p>Used until you have read a few stories. After that, your reading decides.</p>
+    </div>
+
+    <form method="POST" action="{{ url_for('topics') }}" class="topics-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <fieldset class="topics">
+            <legend>Topics you like</legend>
+            {% for topic in TOPICS %}
+            <label class="topic"><input type="checkbox" name="topics" value="{{ topic }}" {% if topic in chosen %}checked{% endif %}> {{ topic|title }}</label>
+            {% endfor %}
+        </fieldset>
+        <fieldset class="topics">
+            <legend>News in <span>(choose one or both)</span></legend>
+            {% for code, name in languages.items() %}
+            <label class="topic" lang="{{ code }}"><input type="checkbox" name="languages" value="{{ code }}" {% if code in chosen_languages %}checked{% endif %}> {{ name }}</label>
+            {% endfor %}
+        </fieldset>
+        <p class="note">Hindi news comes from News18 Hindi, Amar Ujala and ABP Live.
+            {% if multilingual %}It is matched to what you read in either language by a multilingual model.
+            {% else %}It is picked by the topics you read most.{% endif %}</p>
+        <button class="button" type="submit">Save</button>
+    </form>
+</section>
+{% endblock %}

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+
+{% block title %}Trends | NewsSphere{% endblock %}
+
+{% block content %}
+<section aria-labelledby="trends-heading" class="trends">
+    <div class="section-header">
+        <h1 id="trends-heading">How topics are developing</h1>
+        <p>Live articles per day in each topic over the last week, and the stories that grew most in the last 24 hours.</p>
+    </div>
+
+    {% if topics %}
+    <div class="trend-grid">
+        {% for name, topic in topics.items() %}
+        <article class="trend">
+            <h2>{{ name|title }} <span class="muted">{{ topic.articles }} articles</span></h2>
+            <svg class="bars" viewBox="0 0 {{ 28 * days|length }} 84" role="img"
+                 aria-label="Articles per day in {{ name|title }}: {% for day in days %}{{ day.strftime('%a') }} {{ topic.counts[loop.index0] }}{% if not loop.last %}, {% endif %}{% endfor %}">
+                {% for day in days %}
+                {% set count = topic.counts[loop.index0] %}
+                {% set height = (60 * count / peak) if count else 0 %}
+                <g>
+                    <title>{{ day.strftime('%a %d %b') }}: {{ count }} articles</title>
+                    <rect class="hit" x="{{ 28 * loop.index0 }}" y="0" width="28" height="84"></rect>
+                    {% if count %}<rect class="bar" x="{{ 28 * loop.index0 + 6 }}" y="{{ 64 - height }}" width="16" height="{{ [height, 2]|max }}" rx="3"></rect>{% endif %}
+                    <text x="{{ 28 * loop.index0 + 14 }}" y="80" text-anchor="middle">{{ day.strftime('%a')[:2] }}</text>
+                </g>
+                {% endfor %}
+                <line class="base" x1="0" x2="{{ 28 * days|length }}" y1="64.5" y2="64.5"></line>
+            </svg>
+            {% if topic.stories %}
+            <h3>Growing now</h3>
+            <ul>
+                {% for story in topic.stories %}
+                <li><a href="{{ url_for('story_page', story_id=story.id) }}">{{ story.title }}</a> <span class="muted">{{ story.size }} reports</span></li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+        </article>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty"><h2>No live news yet</h2><p>Live news is fetched every hour.</p></div>
+    {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+
+{% block title %}Your digest | NewsSphere{% endblock %}
+
+{% block content %}
+<section aria-labelledby="digest-heading" class="digest">
+    <div class="section-header">
+        <h1 id="digest-heading">Your daily digest</h1>
+        <p>Your top stories, summarised from every publisher's report, the stories you follow, and the day's biggest stories.</p>
+    </div>
+
+    {% if digest.followed %}
+    <h2>Stories you follow</h2>
+    <ul class="story-list">
+        {% for story, new in digest.followed %}
+        <li class="story-item">
+            <p class="category">{{ story.category|title }}{% if new %} <span class="badge">{{ new }} new report{{ 's' if new != 1 }}</span>{% endif %}</p>
+            <h3><a href="{{ url_for('story_page', story_id=story.id) }}">{{ story.title }}</a></h3>
+            <p class="meta"><span>{{ story.size }} reports</span>{% if story.last %}<time>updated {{ story.last.strftime('%d %b %H:%M') }} UTC</time>{% endif %}</p>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+
+    <h2>Top stories for you</h2>
+    {% if digest.top %}
+    <ol class="digest-list">
+        {% for item in digest.top %}
+        <li>
+            <p class="category">{{ (item.article.Category or 'News')|title }}</p>
+            <h3><a href="{{ url_for('news_detail', news_id=item.article.News_ID) }}">{{ item.story.title if item.story and item.story.size > 1 else item.article|headline }}</a></h3>
+            {% if item.summary %}<p class="summary">{{ item.summary }}</p>{% endif %}
+            <p class="meta">
+                {% if item.story and item.story.publishers|length > 1 %}
+                <a href="{{ url_for('story_page', story_id=item.story.id) }}">{{ item.story.publishers|length }} publishers: compare</a>
+                {% elif item.article.Publisher %}<span>{{ item.article.Publisher }}</span>{% endif %}
+                {% if item.article.Reason %}<span>{{ item.article.Reason }}</span>{% endif %}
+            </p>
+        </li>
+        {% endfor %}
+    </ol>
+    {% else %}
+    <div class="empty">
+        <p>Choose a few topics or read some stories, and your digest will fill in.</p>
+        <a class="button" href="{{ url_for('topics') }}">Choose topics</a>
+    </div>
+    {% endif %}
+
+    {% if digest.big %}
+    <h2>Biggest stories today</h2>
+    <ul class="story-list">
+        {% for story in digest.big %}
+        <li class="story-item">
+            <p class="category">{{ story.category|title }}</p>
+            <h3><a href="{{ url_for('story_page', story_id=story.id) }}">{{ story.title }}</a></h3>
+            {% if story.summary %}<p class="summary">{{ story.summary }}</p>{% endif %}
+            <p class="meta"><span>{{ story.publishers|length }} publishers</span></p>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+</section>
+{% endblock %}

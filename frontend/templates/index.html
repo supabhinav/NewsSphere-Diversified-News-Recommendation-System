@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_article.html" import card %}
+{% from "_article.html" import card with context %}
 
 {% block title %}{{ 'For you' if news is none else 'Top stories' }} | NewsSphere{% endblock %}
 
@@ -39,7 +39,7 @@
         {% else %}
         <h2 id="for-you-heading">For you</h2>
         {% endif %}
-        {% if recommendations %}<p>Based on what you have read</p>{% endif %}
+        {% if recommendations %}<p>{% if recommendations|selectattr('Source', 'equalto', 'model')|list %}Based on what you have read{% else %}Based on the topics you chose{% endif %}. <a href="{{ url_for('topics') }}">Change topics</a></p>{% endif %}
     </div>
 
     {% if recommendations %}
@@ -49,7 +49,8 @@
     {% else %}
     <div class="empty">
         <h3>No recommendations yet</h3>
-        <p>Open a story that interests you and your recommendations will appear here.</p>
+        <p>Open a story that interests you, or choose a few topics, and your recommendations will appear here.</p>
+        <a class="button" href="{{ url_for('topics') }}">Choose topics</a>
     </div>
     {% endif %}
 </section>

@@ -12,11 +12,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from backend import database, live_news, user_store
+from backend import catalogue, database, live_news, neural, recommend, user_store
 from backend.app import app
 from backend.collaborative import CollaborativeModel
 from backend.content_based import ArticleIndex
 from backend.diversity_ReRank import diversity_re_rank
+from backend.hybrid import hybrid_recommendations
 
 TOPICS = ["SPORTS", "TECH", "HEALTH"]
 
@@ -25,7 +26,7 @@ def make_live(news_ids, date):
     return pd.DataFrame([
         {
             "News_ID": news_id,
-            "Title": f"{category} live {news_id}",
+            "Title": f"{category} live{news_id} item{news_id}",
             "Description": f"{category} words",
             "Category": category,
             "Published_Date": date,
@@ -38,6 +39,11 @@ def make_live(news_ids, date):
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    from backend import app as app_module, security
+
+    # Every test starts with fresh limits.
+    monkeypatch.setattr(app_module, "logins", security.LoginLimiter())
+    monkeypatch.setattr(app_module, "signups", security.LoginLimiter(attempts=5, window=3600))
     rng = np.random.default_rng(0)
     ids = [f"N{i}" for i in range(60)]
     topics = [TOPICS[i % 3] for i in range(60)]
@@ -45,7 +51,9 @@ def client(tmp_path, monkeypatch):
     pd.DataFrame({
         "News_ID": ids,
         "Category": topics,
-        "Title": [f"{t} story {i}" for i, t in enumerate(topics)],
+        "Title": [
+            f"{t} report{i} number{i}" for i, t in enumerate(topics)
+        ],
         "Abstract": [None] + [f"{t} words" for t in topics[1:]],
         "URL": "https://example.com",
     }).to_csv(tmp_path / "news.csv", index=False)
@@ -70,24 +78,37 @@ def client(tmp_path, monkeypatch):
     (tmp_path / "freq.json").write_text(json.dumps({"N5": 9, "N7": 4}))
 
     for module, name, file in [
-        (database, "NEWS_DATA_PATH", "news.csv"),
-        (database, "NEWS_EMBEDDINGS_PATH", "emb.pkl"),
-        (database, "BEHAVIOUR_DATA_PATH", "behaviour.csv"),
-        (database, "NEWS_FREQUENCY_PATH", "freq.json"),
+        (catalogue, "NEWS_DATA_PATH", "news.csv"),
+        (catalogue, "NEWS_EMBEDDINGS_PATH", "emb.pkl"),
+        (catalogue, "BEHAVIOUR_DATA_PATH", "behaviour.csv"),
+        (catalogue, "NEWS_FREQUENCY_PATH", "freq.json"),
         (live_news, "LIVE_NEWS_PATH", "live.csv"),
         (live_news, "LIVE_EMBEDDINGS_PATH", "live.pkl"),
+        (neural, "MODEL_PATH", "model.pt"),
+        (neural, "VECTORS_PATH", "vectors.npz"),
+        (neural, "PRETRAINED_PATH", "pretrained.pt"),
         (user_store, "USERS_PATH", "users.json"),
         (user_store, "CLICKS_PATH", "clicks.db"),
     ]:
         monkeypatch.setattr(module, name, str(tmp_path / file))
 
     monkeypatch.setattr(live_news, "_embedder", None)
+    # Exploration is random; it has its own tests.
+    monkeypatch.setattr(recommend, "EXPLORE", False)
+    # Failed logins are counted per process.
+    import sys
+    from backend.security import LoginLimiter
+    monkeypatch.setattr(sys.modules["backend.app"], "logins", LoginLimiter())
     monkeypatch.setattr(live_news, "refresh_in_background", lambda *a: None)
+    # The publishers' feeds are not fetched in tests.
+    monkeypatch.setattr(live_news, "fetch_rss_news", lambda per_feed: pd.DataFrame())
     database._load_historical_data.cache_clear()
+    neural._load.cache_clear()
 
     yield app.test_client()
 
     database._load_historical_data.cache_clear()
+    neural._load.cache_clear()
 
 
 def ids_of(articles):
@@ -98,19 +119,25 @@ def ids_of(articles):
 # Accounts
 # ------------------------------------------------------------
 
-def sign_up(client, username, password="secret"):
-    return client.post("/signup", data={
-        "username": username,
-        "password": password,
-        "confirm_password": password,
-    })
+def csrf(client):
+    with client.session_transaction() as session:
+        session.setdefault("csrf_token", "test-token")
+        return session["csrf_token"]
+
+
+def post(client, url, **data):
+    return client.post(url, data={"csrf_token": csrf(client), **data})
+
+
+def sign_up(client, username, password="secret", topics=()):
+    return post(
+        client, "/signup", username=username, password=password,
+        confirm_password=password, topics=list(topics)
+    )
 
 
 def log_in(client, username, password="secret"):
-    return client.post(
-        "/login",
-        data={"username": username, "password": password}
-    )
+    return post(client, "/login", username=username, password=password)
 
 
 def test_signup_form_uses_the_field_the_server_reads(client):
@@ -205,6 +232,115 @@ def test_diversity_prefers_a_different_article():
 
 
 # ------------------------------------------------------------
+# Neural model
+# ------------------------------------------------------------
+
+@pytest.fixture
+def neural_client(client):
+    """The app with a small untrained neural model."""
+
+    torch = pytest.importorskip("torch")
+    from mind.model import NewsRecommender, save_model
+    from mind.words import Vocabulary
+
+    torch.manual_seed(0)
+    vocabulary = Vocabulary(["sports", "tech", "live", "<cat:sports>"])
+    model = NewsRecommender(len(vocabulary), size=20)
+    save_model(model, vocabulary, 5, neural.MODEL_PATH)
+
+    news_ids = np.array([f"N{i}" for i in range(60)])
+    np.savez(
+        neural.VECTORS_PATH,
+        news_ids=news_ids,
+        vectors=np.random.default_rng(0).normal(size=(60, 20))
+    )
+    neural._load.cache_clear()
+    return client
+
+
+def test_neural_recommendations(neural_client):
+    recommended = ids_of(database.get_recommended_news("U1", 10))
+    assert len(set(recommended)) == 10
+    assert not {"N0", "N3"} & set(recommended)
+    assert database.get_recommended_news("nobody") == []
+
+    # As many articles as there are, without repeating read ones.
+    assert len(database.get_recommended_news("U1", 100)) == 50
+
+
+def test_one_article_per_story():
+    words = [neural.key_words(title) for title in (
+        "Broadway Actress Laurel Griggs Dies at Age 13",
+        "13-year-old Broadway star Laurel Griggs has died",
+        "Drug dealer fatally beaten after being lured to home",
+    )]
+    assert neural.same_story(words[0], words[1])
+    assert not neural.same_story(words[0], words[2])
+    assert not neural.same_story(neural.key_words(""), words[0])
+
+    titles = {"a": "Storm hits Florida", "b": "Florida storm", "c": "Cake"}
+    index = ArticleIndex(list(titles), np.eye(3))
+    scored = [("a", 3.0), ("b", 2.0), ("c", 1.0)]
+    picked = neural.pick_diverse(scored, set(), index, titles.get, 3)
+    assert [news_id for news_id, _ in picked] == ["a", "c"]
+
+
+def test_neural_user_vector_matches_evaluation(neural_client):
+    from mind.model import encode_all_users
+    import torch
+
+    model = neural.recommender()
+    histories = [np.arange(3), np.arange(9)]
+    expected = encode_all_users(
+        model.model, torch.from_numpy(model.vectors), histories, 5
+    ).numpy()
+
+    for history, vector in zip(histories, expected):
+        actual = model.user_vector([model.vectors[i] for i in history])
+        assert actual == pytest.approx(vector, abs=1e-5)
+
+
+def test_neural_live_articles(neural_client, monkeypatch):
+    now = str(pd.Timestamp.now(tz="UTC"))
+    live = [("s1", "SPORTS"), ("s2", "SPORTS"), ("t1", "TECH")]
+    assert refresh(monkeypatch, make_live(live, now))
+
+    recommended = ids_of(database.get_recommended_news("U1", 10))
+    assert len(recommended) == len(set(recommended)) == 10
+    assert len({"s1", "s2", "t1"} & set(recommended)) == 2
+
+    # A read live article still counts after it has been removed.
+    assert database.track_news_click("new", "s1")
+    assert refresh(monkeypatch, make_live(
+        live[1:], now
+    ))
+    live_news.load().rows.pop("s1", None)
+    recommended = ids_of(database.get_recommended_news("new", 10))
+    assert len(recommended) == 10 and "s1" not in recommended
+
+
+def test_old_click_database_is_upgraded(client):
+    import sqlite3
+
+    with sqlite3.connect(user_store.CLICKS_PATH) as connection:
+        connection.execute(
+            "CREATE TABLE clicks (id INTEGER PRIMARY KEY, user_id TEXT "
+            "NOT NULL, news_id TEXT NOT NULL, clicked_at REAL NOT NULL, "
+            "embedding BLOB, UNIQUE (user_id, news_id))"
+        )
+        connection.execute(
+            "INSERT INTO clicks (user_id, news_id, clicked_at) "
+            "VALUES ('new', 'N1', 1)"
+        )
+    connection.close()
+
+    assert database.track_news_click("new", "N4")
+    assert [click[0] for click in user_store.get_clicks("new")] == [
+        "N1", "N4"
+    ]
+
+
+# ------------------------------------------------------------
 # Live and trending news
 # ------------------------------------------------------------
 
@@ -216,9 +352,15 @@ def test_live_articles_keep_a_place():
     profile = np.array([1.0, 0.0])
     ranked = [("N1", 0.9), ("N2", 0.8), ("N3", 0.7)]
 
+    def pick(excluded, count):
+        return hybrid_recommendations(
+            profile, {"live_seen"} | excluded, {}, [live_index],
+            top_k=count, alpha=0.0
+        )
+
     def ids(recommendations):
         result = database.add_live_articles(
-            recommendations, profile, {"live_seen"}, live_index, 3
+            recommendations, pick, live_index, 3
         )
         return [news_id for news_id, _ in result]
 
@@ -227,13 +369,8 @@ def test_live_articles_keep_a_place():
         "N1", "live_near", "live_far"
     ]
 
-    # Nothing to add: no live news, or nothing known about the user.
-    assert database.add_live_articles(
-        ranked, profile, set(), None, 3
-    ) == ranked
-    assert database.add_live_articles(
-        ranked, None, set(), live_index, 3
-    ) == ranked
+    # No live news to add.
+    assert database.add_live_articles(ranked, pick, None, 3) == ranked
 
 
 def refresh(monkeypatch, fetched):
@@ -304,3 +441,228 @@ def test_pages(client):
     assert b"No recommendations yet" not in client.get("/").data
     assert client.get("/recommendations").status_code == 200
     assert client.get("/news/missing").status_code == 404
+
+
+# ------------------------------------------------------------
+# New readers, explanations and exploration
+# ------------------------------------------------------------
+
+def test_topics_give_recommendations_from_the_start(client):
+    assert sign_up(client, "asha", topics=["sports", "unknown"]).location == "/login"
+    assert user_store.get_topics("asha") == ["sports"]
+
+    articles = database.get_recommended_news("asha", top_k=5)
+
+    assert len(articles) == 5
+    assert articles[0]["Category"] == "SPORTS"
+    assert {article["Source"] for article in articles} == {"topics"}
+    assert articles[0]["Reason"] == "Because you follow Sports"
+    assert all(
+        a["Reason"] in {"Because you follow Sports", "Popular with readers of your topics"}
+        for a in articles
+    )
+
+    # Once the reader has opened something, their reading decides.
+    database.track_news_click("asha", "N1")
+    articles = database.get_recommended_news("asha", top_k=5)
+    assert {article["Source"] for article in articles} == {"model"}
+
+
+def test_reason_names_a_story_the_user_read(client):
+    database.track_news_click("new", "N1")
+    database.track_news_click("new", "N4")
+
+    article = database.get_recommended_news("new", top_k=3)[0]
+
+    assert article["Category"] == "TECH"
+    assert article["Reason"] in {
+        "Because you read \u201cTECH report1 number1\u201d",
+        "Because you read \u201cTECH report4 number4\u201d",
+    }
+
+
+def test_explain_picks_the_most_similar_read_article():
+    vectors = {"a": np.array([1.0, 0]), "b": np.array([0, 1.0]),
+               "x": np.array([0.1, 2.0])}
+
+    reasons = database.explain(
+        [("x", None)],
+        {"a": None, "b": None},
+        lambda news_id, article: vectors[news_id],
+        lambda news_id, article: news_id.upper(),
+    )
+
+    assert reasons == {"x": "B"}
+
+
+def test_thompson_sampling_prefers_what_readers_open():
+    from backend.exploration import insert, thompson_pick
+
+    rng = np.random.default_rng(0)
+    outcomes = {"good": (200, 60), "bad": (200, 2)}
+    picks = [thompson_pick(["good", "bad"], outcomes, rng) for _ in range(200)]
+
+    assert picks.count("good") > 190
+    assert thompson_pick([], outcomes, rng) is None
+
+    # Never seen articles still get a chance.
+    picks = [thompson_pick(["good", "new"], outcomes, rng) for _ in range(500)]
+    assert 0 < picks.count("new") < 500
+
+    ranked = [("a", 1), ("b", 0.9), ("c", 0.8), ("d", 0.7), ("e", 0.6)]
+    assert [n for n, _ in insert(ranked, ("x", 0))] == ["a", "b", "c", "x", "d"]
+    assert insert(ranked, None) == ranked
+
+
+def test_exploration_place_and_impressions(client, monkeypatch):
+    now = pd.Timestamp.now(tz="UTC")
+    assert refresh(monkeypatch, make_live(
+        [("s1", "SPORTS"), ("s2", "SPORTS"), ("t1", "TECH")], str(now)
+    ))
+    monkeypatch.setattr(recommend, "EXPLORE", True)
+
+    articles = database.get_recommended_news("U1", top_k=10)
+    sources = [article["Source"] for article in articles]
+
+    assert len(articles) == 10
+    assert sources.count("explore") == 1
+    assert sources[3] == "explore"
+    assert articles[3]["News_ID"] in {"s1", "s2", "t1"}
+    assert articles[3]["Reason"] == "Something new to try"
+
+    database.record_impressions("U1", articles)
+    database.track_news_click("U1", articles[3]["News_ID"])
+
+    assert user_store.source_outcomes()["explore"] == (1, 1)
+    assert user_store.source_outcomes()["model"] == (9, 0)
+    assert user_store.article_outcomes([articles[3]["News_ID"]]) == {
+        articles[3]["News_ID"]: (1, 1)
+    }
+
+
+# ------------------------------------------------------------
+# Security and service pages
+# ------------------------------------------------------------
+
+def test_forms_need_the_csrf_token(client):
+    response = client.post("/signup", data={
+        "username": "asha", "password": "secret", "confirm_password": "secret"
+    })
+
+    assert response.status_code == 400
+    assert user_store.load_users() == {}
+
+    # Logging out is a form too, so a link on another site cannot do it.
+    assert client.get("/logout").status_code == 405
+
+
+def test_failed_logins_are_limited(client):
+    sign_up(client, "asha")
+
+    for _ in range(5):
+        assert log_in(client, "asha", "wrong").location == "/login"
+
+    # Blocked even with the right password, until the time has passed.
+    assert log_in(client, "asha").location == "/login"
+
+
+def test_login_limiter_forgets_old_failures():
+    from backend.security import LoginLimiter
+
+    now = [0.0]
+    limiter = LoginLimiter(attempts=2, window=10, clock=lambda: now[0])
+
+    limiter.failed("a")
+    limiter.failed("a")
+    assert limiter.blocked("a") and not limiter.blocked("b")
+
+    now[0] = 11
+    assert not limiter.blocked("a")
+
+    limiter.failed("a")
+    limiter.succeeded("a")
+    assert not limiter.blocked("a")
+
+
+def test_service_pages(client):
+    health = client.get("/healthz").get_json()
+    assert health["status"] == "ok"
+
+    sign_up(client, "asha", topics=["technology"])
+    log_in(client, "asha")
+
+    page = client.get("/recommendations")
+    assert b"Based on the topics you chose" in page.data
+    assert user_store.activity()["impressions"] > 0
+
+    insights = client.get("/insights")
+    assert insights.status_code == 200
+    assert b"Click-through rate" in insights.data
+
+    assert post(client, "/topics", topics=["health"]).location == "/recommendations"
+    assert user_store.get_topics("asha") == ["health"]
+
+    assert post(client, "/logout").location == "/login"
+    assert client.get("/").location == "/login"
+
+
+def test_pretrained_model_is_preferred(client, tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+
+    from mind.pretrained import PretrainedRecommender
+
+    # A tiny DistilBERT with a made-up vocabulary, so nothing is downloaded.
+    folder = tmp_path / "language_model"
+    folder.mkdir()
+    words = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "news", "sports",
+             "tech", "live", ",", ":"]
+    (folder / "vocab.txt").write_text("\n".join(words))
+    transformers.BertTokenizerFast(
+        vocab_file=str(folder / "vocab.txt")
+    ).save_pretrained(folder)
+    config = transformers.DistilBertConfig(
+        vocab_size=len(words), dim=32, n_layers=1, n_heads=2, hidden_dim=64
+    )
+    config.save_pretrained(folder)
+
+    torch.manual_seed(0)
+    model = PretrainedRecommender(transformers.AutoModel.from_config(config))
+    path = tmp_path / "pretrained.pt"
+    torch.save({
+        "weights": {k: v.half() for k, v in model.state_dict().items()},
+        "language_model": "tiny-distilbert",
+        "history": 5,
+    }, path)
+
+    vectors = tmp_path / "pretrained_vectors.npz"
+    np.savez(
+        vectors,
+        news_ids=np.array([f"N{i}" for i in range(60)]),
+        vectors=np.random.default_rng(0).normal(size=(60, 256)),
+    )
+
+    monkeypatch.setattr(neural, "PRETRAINED_PATH", str(path))
+    monkeypatch.setattr(neural, "LANGUAGE_MODEL_DIR", str(folder))
+    monkeypatch.setattr(neural, "PRETRAINED_VECTORS_PATH", str(vectors))
+    neural._load.cache_clear()
+
+    recommender = neural.recommender()
+    assert recommender.name == "neural (tiny-distilbert)"
+
+    # Live headlines are encoded with the language model.
+    live = recommender.article_vector(
+        "x", {"Title": "sports live", "Category": "SPORTS"}
+    )
+    assert live.shape == (256,) and np.all(np.isfinite(live))
+
+    recommended = ids_of(database.get_recommended_news("U1", 10))
+    assert len(set(recommended)) == 10
+    assert not {"N0", "N3"} & set(recommended)
+
+
+def test_every_page_shows_the_author(client):
+    assert "Made by <strong>Abhinav Jha</strong>" in client.get("/login").get_data(as_text=True)
+    sign_up(client, "credit_reader")
+    post(client, "/login", username="credit_reader", password="secret")
+    assert "Made by <strong>Abhinav Jha</strong>" in client.get("/").get_data(as_text=True)

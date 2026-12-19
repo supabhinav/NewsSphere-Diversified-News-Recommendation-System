@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+
+{% block title %}Insights | NewsSphere{% endblock %}
+
+{% macro rate(value) %}{{ '—' if value is none else '%.1f%%'|format(100 * value) }}{% endmacro %}
+
+{% block content %}
+<section aria-labelledby="insights-heading" class="insights">
+    <div class="section-header">
+        <h1 id="insights-heading">How the recommender is doing</h1>
+        <p>Offline results on the MIND dataset, and what happens on this site.</p>
+    </div>
+
+    <h2>On this site</h2>
+    <div class="stats">
+        <div class="stat"><span>{{ online.readers }}</span>readers</div>
+        <div class="stat"><span>{{ online.clicks }}</span>stories opened</div>
+        <div class="stat"><span>{{ online.impressions }}</span>recommendations shown</div>
+        <div class="stat"><span>{{ online.articles_shown }}</span>different stories shown</div>
+    </div>
+
+    <h3>Click-through rate by where a recommendation came from</h3>
+    <p class="note">A recommendation counts as clicked if the reader opened it after it was shown. One place in every list goes to exploration: a live story chosen by Thompson sampling, so new stories get a chance.</p>
+    <table>
+        <thead><tr><th scope="col">Source</th><th scope="col" class="num">Shown</th><th scope="col" class="num">Opened</th><th scope="col" class="num">Rate</th></tr></thead>
+        <tbody>
+        {% for row in online.sources %}
+        <tr><th scope="row">{{ row.name }}</th><td class="num">{{ row.shown }}</td><td class="num">{{ row.clicked }}</td><td class="num">{{ rate(row.rate) }}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+
+    {% if online.topics %}
+    <h3>Topics chosen at sign-up</h3>
+    <p class="note">{% for topic, count in online.topics.items() %}{{ topic|title }} ({{ count }}){% if not loop.last %}, {% endif %}{% endfor %}</p>
+    {% endif %}
+
+    <h2>Offline evaluation</h2>
+    {% if offline.models %}
+    <h3>Ranking the articles shown on the test day</h3>
+    <p class="note">Models trained on earlier days predict which of the shown articles each user clicked on the following day{% if offline.impressions %} ({{ '{:,}'.format(offline.impressions) }} impressions){% endif %}. ± is a 95% confidence interval.</p>
+    <table>
+        <thead><tr><th scope="col">Model</th><th scope="col" class="num">AUC</th><th scope="col" class="num">NDCG@10</th></tr></thead>
+        <tbody>
+        {% for row in offline.models %}
+        <tr><th scope="row">{{ row.name }}</th><td class="num">{{ '%.3f'|format(row.auc) }} ± {{ '%.3f'|format(row.auc_margin) }}</td><td class="num">{{ '%.3f'|format(row.ndcg) }}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+
+    {% if offline.cold_start %}
+    <h3>New readers</h3>
+    <p class="note">Each test user's history is hidden except their three most read categories, standing in for the topics picked at sign-up.</p>
+    <table>
+        <thead><tr><th scope="col">Method</th><th scope="col" class="num">AUC</th></tr></thead>
+        <tbody>
+        {% for row in offline.cold_start %}
+        <tr><th scope="row">{{ row.name }}</th><td class="num">{{ '%.3f'|format(row.auc) }} ± {{ '%.3f'|format(row.auc_margin) }}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+
+    {% if offline.diversity_chart %}
+    <h3>Accuracy against diversity</h3>
+    <img class="chart" src="{{ url_for('diversity_chart') }}" alt="NDCG@10 against list diversity for MMR and DPP re-ranking at several weights" loading="lazy">
+    {% endif %}
+
+    <h2>Service</h2>
+    <p class="note">Model: {{ health.model }}. Live stories loaded: {{ health.live_articles }}. Up for {{ (health.uptime_seconds // 60)|int }} minutes.</p>
+    {% if timings %}
+    <table>
+        <thead><tr><th scope="col">Page</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Median</th><th scope="col" class="num">95th percentile</th></tr></thead>
+        <tbody>
+        {% for row in timings %}
+        <tr><th scope="row">{{ row.page }}</th><td class="num">{{ row.requests }}</td><td class="num">{{ '%.0f'|format(row.median_ms) }} ms</td><td class="num">{{ '%.0f'|format(row.p95_ms) }} ms</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+</section>
+{% endblock %}

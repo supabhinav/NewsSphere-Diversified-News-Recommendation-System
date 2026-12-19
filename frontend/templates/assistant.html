@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}Ask the news | NewsSphere{% endblock %}
+
+{% block content %}
+<section aria-labelledby="assistant-heading" class="assistant">
+    <div class="section-header">
+        <h1 id="assistant-heading">Ask the news</h1>
+        <p>Questions about current events, answered from this week's reports with the sources shown. The assistant only knows what is in the live news here.</p>
+    </div>
+
+    {% if not ready %}
+    <p class="notice">The assistant is not set up on this site yet. It needs an API key: see “News assistant” in the README.</p>
+    {% endif %}
+
+    <div class="chat" aria-live="polite">
+        {% for turn in turns %}
+        <div class="turn" {% if loop.last %}id="latest"{% endif %}>
+            <p class="question">{{ turn.question }}</p>
+            {% if turn.answer %}
+            <div class="answer">
+                {% set turn_index = loop.index0 %}
+                <p>{{ turn.answer|answer_html(turn_index) }}</p>
+                {% if turn.answer.sources %}
+                <ol class="sources">
+                    {% for source in turn.answer.sources %}
+                    <li id="source-{{ turn_index }}-{{ loop.index }}"><a href="{{ url_for('story_page', story_id=source.id) }}">{{ source.title }}</a> <span class="muted">{{ source.publishers|join(', ') }}{% if source.reports > 1 %}, {{ source.reports }} reports{% endif %}</span></li>
+                    {% endfor %}
+                </ol>
+                {% endif %}
+            </div>
+            {% else %}
+            <p class="answer answer-error">{{ turn.error or "No answer." }}</p>
+            {% endif %}
+        </div>
+        {% else %}
+        <div class="examples">
+            <p class="muted">Try:</p>
+            <ul>
+                <li>What happened in the coal mine blast and how many died?</li>
+                <li>Who were the top picks at the IPL auction?</li>
+                <li>How did different publishers report the latest world news?</li>
+            </ul>
+        </div>
+        {% endfor %}
+    </div>
+
+    <form method="POST" class="ask" id="ask">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="question" class="visually-hidden">Your question</label>
+        <textarea id="question" name="question" rows="2" maxlength="400" required
+                  placeholder="Ask about this week's news…" {% if not ready or left <= 0 %}disabled{% endif %}></textarea>
+        <button class="button" type="submit" {% if not ready or left <= 0 %}disabled{% endif %}>Ask</button>
+    </form>
+    <p class="note">
+        {{ left }} of {{ limit }} questions left today.
+        {% if provider == 'gemini' %}Answers by Google Gemini (free tier).{% elif provider == 'claude' %}Answers by Claude.{% endif %}
+        Answers can be wrong: check the sources.
+    </p>
+    {% if turns %}
+    <form method="POST" action="{{ url_for('clear_assistant') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="button button-quiet" type="submit">Start a new conversation</button>
+    </form>
+    {% endif %}
+</section>
+
+<script>
+document.getElementById("ask").addEventListener("submit", function (event) {
+    var button = event.target.querySelector("button");
+    button.disabled = true;
+    button.textContent = "Reading the news…";
+});
+</script>
+{% endblock %}

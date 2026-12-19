@@ -1,0 +1,8 @@
+# Added to requirements.txt for a Gradio Space (see make_space.py).
+# Hugging Face installs gradio (the sdk_version in README.md), spaces and
+# uvicorn itself; pinning them too makes the install fail. PyTorch comes
+# from PyPI, in a version ZeroGPU supports (it refused 2.14.1).
+torch==2.13.0
+a2wsgi==1.10.11
+# For local runs only (python -m deploy.gradio_app), not installed here:
+# gradio==6.34.0 spaces uvicorn
