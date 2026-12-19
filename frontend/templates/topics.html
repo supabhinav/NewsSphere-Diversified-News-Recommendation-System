@@ -9,8 +9,35 @@
         <p>Topics are used until you have read a few stories. Your About me is always part of your recommendations.</p>
     </div>
 
-    <form method="POST" action="{{ url_for('topics') }}" class="topics-form">
+    <form method="POST" action="{{ url_for('topics') }}" class="topics-form" enctype="multipart/form-data">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <fieldset class="account-details">
+            <legend>Account</legend>
+            <div class="photo-row">
+                {% if photo_version %}
+                <img class="avatar avatar-large" src="{{ url_for('profile_photo', v=photo_version) }}" alt="Your photo" width="96" height="96">
+                {% else %}
+                <span class="avatar avatar-large" aria-hidden="true">{{ session.get('username', '?')[:1]|upper }}</span>
+                {% endif %}
+                <div class="photo-fields">
+                    <label for="photo">Photo <span>(optional)</span></label>
+                    <input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+                    <p class="note">JPEG, PNG, WebP or GIF up to 5 MB. It is cropped to a square and only shown to you.</p>
+                    {% if photo_version %}
+                    <label class="remove-photo"><input type="checkbox" name="remove_photo" value="1"> Remove my photo</label>
+                    {% endif %}
+                </div>
+            </div>
+
+            <p class="username-row"><span>Username</span> <strong>{{ session.get('username') }}</strong></p>
+
+            <label for="email">Email <span>(optional)</span></label>
+            <input id="email" name="email" type="email" class="text-input" autocomplete="email"
+                   maxlength="{{ email_max }}" value="{{ email }}" placeholder="you@example.com" aria-describedby="email-help">
+            <p id="email-help" class="note">Private: only you can see it, and NewsSphere does not send emails yet.</p>
+        </fieldset>
+
         <label class="about-label" for="about">About me <span>(optional)</span></label>
         <textarea id="about" name="about" class="about" rows="4" maxlength="{{ about_max }}"
                   aria-describedby="about-help"

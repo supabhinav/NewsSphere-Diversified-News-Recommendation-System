@@ -122,6 +122,9 @@ def load_secret_key():
 app.secret_key = load_secret_key()
 app.permanent_session_lifetime = timedelta(days=7)
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
+# The largest request: a profile photo (user_store.PHOTO_MAX_BYTES) and
+# the form around it.
+app.config["MAX_CONTENT_LENGTH"] = user_store.PHOTO_MAX_BYTES + 256 * 1024
 
 # Behind a proxy (Hugging Face, a load balancer) every request comes from
 # the proxy's address; the reader's address is in X-Forwarded-For. Trust
@@ -435,6 +438,25 @@ def data_saver():
     return {"save_data": request.headers.get("Save-Data", "").lower() == "on"}
 
 
+@app.context_processor
+def reader_avatar():
+    """
+    The photo shown in the header: its version for the address (so a new
+    photo is not hidden by the cache), or None for the initial instead.
+    """
+
+    if not session.get("user_id"):
+        return {}
+
+    try:
+        version = user_store.photo_version(session["user_id"])
+    except Exception:
+        logger.exception("Could not read the reader's photo")
+        version = None
+
+    return {"photo_version": None if version is None else int(version)}
+
+
 @app.template_filter("answer_html")
 def answer_html(answer, turn):
     """
@@ -556,8 +578,8 @@ def digest():
     return render_template("digest.html", digest=content)
 
 
+@app.route("/topics", methods=["GET", "POST"])  # The old address.
 @app.route("/profile", methods=["GET", "POST"])
-@app.route("/topics", methods=["GET", "POST"])
 @login_required
 def topics():
     if request.method == "POST":
@@ -567,6 +589,30 @@ def topics():
             language.clean_choice(request.form.getlist("languages")),
         )
         user_store.set_about(session["user_id"], request.form.get("about", ""))
+
+        problems = []
+
+        try:
+            user_store.set_email(session["user_id"], request.form.get("email", ""))
+        except ValueError as error:
+            problems.append(str(error))
+
+        upload = request.files.get("photo")
+
+        try:
+            if request.form.get("remove_photo"):
+                user_store.set_photo(session["user_id"], None)
+            elif upload and upload.filename:
+                user_store.set_photo(session["user_id"], upload.read())
+        except user_store.PhotoError as error:
+            problems.append(str(error))
+
+        if problems:
+            for problem in problems:
+                flash(problem)
+            flash("The rest of your profile is saved.")
+            return redirect(url_for("topics"))
+
         flash("Your profile is saved.")
         return redirect(url_for("recommendations"))
 
@@ -574,11 +620,32 @@ def topics():
         "topics.html",
         about=user_store.get_about(session["user_id"]),
         about_max=user_store.ABOUT_MAX_LENGTH,
+        email=user_store.get_email(session["user_id"]),
+        email_max=user_store.EMAIL_MAX_LENGTH,
         chosen=set(user_store.get_topics(session["user_id"])),
         languages=language.LANGUAGES,
         chosen_languages=database.reader_languages(session["user_id"]),
         multilingual=multilingual.available(),
     )
+
+
+@app.route("/profile/photo")
+@login_required
+def profile_photo():
+    """
+    The reader's own photo; other readers' photos are never served.
+    """
+
+    photo = user_store.get_photo(session["user_id"])
+
+    if photo is None:
+        return "", 404
+
+    response = Response(photo[0], mimetype="image/jpeg")
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+
+    return response
 
 
 @app.route("/insights")
@@ -757,6 +824,13 @@ def metrics_page():
 @app.errorhandler(404)
 def page_not_found(error):
     return render_template("404.html"), 404
+
+
+@app.errorhandler(413)
+def too_large(error):
+    return render_template(
+        "error.html", message="That upload is too large (the limit is 5 MB)."
+    ), 413
 
 
 @app.errorhandler(400)

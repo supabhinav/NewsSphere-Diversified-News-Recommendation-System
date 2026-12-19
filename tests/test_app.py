@@ -599,6 +599,118 @@ def test_profile_page_saves_about_me(client):
     assert "Cricket and the IPL" in client.get("/profile").get_data(as_text=True)
 
 
+def image_bytes(size=(400, 300), kind="PNG", color=(200, 40, 40)):
+    from io import BytesIO
+
+    from PIL import Image
+
+    out = BytesIO()
+    Image.new("RGB", size, color).save(out, kind)
+    return out.getvalue()
+
+
+def test_profile_link_is_the_avatar_at_the_top_right(client):
+    sign_up(client, "asha")
+    log_in(client, "asha")
+
+    page = client.get("/").get_data(as_text=True)
+    account = page[page.index('class="account"'):]
+
+    # In the account corner (top right), not in the main menu.
+    assert 'class="account-link" href="/profile"' in account
+    assert ">A</span>" in account
+    nav = page[page.index('class="site-nav"'):page.index("</nav>")]
+    assert "/profile" not in nav
+
+
+def test_email_is_optional_checked_and_private(client):
+    assert user_store.clean_email("") == ""
+    assert user_store.clean_email(" Asha@Example.COM ") == "Asha@example.com"
+    for bad in ("asha", "asha@", "@example.com", "a b@example.com", "asha@example"):
+        with pytest.raises(ValueError):
+            user_store.clean_email(bad)
+
+    sign_up(client, "asha")
+    log_in(client, "asha")
+    post(client, "/profile", email="asha@example.com", about="Cricket")
+    assert user_store.get_email("asha") == "asha@example.com"
+    assert 'value="asha@example.com"' in client.get("/profile").get_data(as_text=True)
+
+    # A bad address is refused; the rest of the form is still saved.
+    response = post(client, "/profile", email="not an email", about="Space")
+    assert response.location == "/profile"
+    assert user_store.get_email("asha") == "asha@example.com"
+    assert user_store.get_about("asha") == "Space"
+
+    post(client, "/profile", email="")
+    assert user_store.get_email("asha") == ""
+
+
+def test_photo_is_squared_served_only_to_its_owner_and_removable(client):
+    from io import BytesIO
+
+    from PIL import Image
+
+    sign_up(client, "asha")
+    sign_up(client, "ravi")
+    log_in(client, "asha")
+
+    response = client.post("/profile", data={
+        "csrf_token": csrf(client),
+        "photo": (BytesIO(image_bytes()), "me.png"),
+    }, content_type="multipart/form-data")
+    assert response.location == "/recommendations"
+
+    served = client.get("/profile/photo")
+    assert served.mimetype == "image/jpeg"
+    assert "private" in served.headers["Cache-Control"]
+    with Image.open(BytesIO(served.data)) as photo:
+        assert photo.size == (256, 256) and photo.format == "JPEG"
+
+    # The header shows it, with its version in the address.
+    assert "/profile/photo?v=" in client.get("/").get_data(as_text=True)
+
+    # Another reader only ever gets their own (none).
+    client.post("/logout", data={"csrf_token": csrf(client)})
+    log_in(client, "ravi")
+    assert client.get("/profile/photo").status_code == 404
+
+    client.post("/logout", data={"csrf_token": csrf(client)})
+    log_in(client, "asha")
+    post(client, "/profile", remove_photo="1")
+    assert user_store.get_photo("asha") is None
+    assert client.get("/profile/photo").status_code == 404
+
+
+def test_bad_photos_are_refused(client):
+    from io import BytesIO
+
+    with pytest.raises(user_store.PhotoError):
+        user_store.square_jpeg(b"<svg onload=alert(1)></svg>")
+    with pytest.raises(user_store.PhotoError):
+        user_store.square_jpeg(b"")
+    with pytest.raises(user_store.PhotoError):
+        user_store.square_jpeg(image_bytes(kind="BMP"))
+
+    sign_up(client, "asha")
+    log_in(client, "asha")
+    response = client.post("/profile", data={
+        "csrf_token": csrf(client),
+        "photo": (BytesIO(b"not an image"), "me.png"),
+        "about": "Cricket",
+    }, content_type="multipart/form-data")
+    assert response.location == "/profile"
+    assert user_store.get_photo("asha") is None
+    assert user_store.get_about("asha") == "Cricket"
+
+    big = b"0" * (user_store.PHOTO_MAX_BYTES + 512 * 1024)
+    response = client.post("/profile", data={
+        "csrf_token": csrf(client),
+        "photo": (BytesIO(big), "big.png"),
+    }, content_type="multipart/form-data")
+    assert response.status_code == 413
+
+
 def test_signup_can_include_about_me(client):
     post(
         client, "/signup", username="ravi", password="secret",

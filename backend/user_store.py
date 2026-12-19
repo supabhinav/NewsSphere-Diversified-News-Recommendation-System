@@ -1,5 +1,5 @@
 """
-Readers' data: accounts, clicks, chosen topics, About me, followed
+Readers' data: accounts, clicks, chosen topics, About me, email and photo, followed
 stories and assistant questions.
 
 Kept in SQLite (accounts in users.json) by default, or in Postgres when
@@ -9,6 +9,7 @@ DATABASE_URL is set (see storage.py); then accounts are a table too.
 import hmac
 import json
 import os
+import re
 import threading
 import time
 from contextlib import closing
@@ -382,6 +383,184 @@ def get_about(user_id):
         ).fetchone()
 
     return row[0] if row else ""
+
+
+# ============================================================
+# EMAIL AND PHOTO (OPTIONAL, SHOWN ONLY TO THE READER)
+# ============================================================
+
+EMAIL_MAX_LENGTH = 254
+EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s.]{2,}")
+
+# Photos are kept as small square JPEGs, so the size stored is bounded
+# whatever was uploaded.
+PHOTO_SIZE = 256
+PHOTO_MAX_BYTES = 5 * 1024 * 1024
+PHOTO_MAX_PIXELS = 40_000_000
+
+
+class PhotoError(ValueError):
+    """The upload is not an image that can be used."""
+
+
+def _connect_emails(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS emails (
+            user_id TEXT PRIMARY KEY,
+            email TEXT NOT NULL,
+            updated_at REAL NOT NULL
+        )
+        """
+    )
+
+
+def clean_email(text):
+    """
+    The address as saved, "" for none. Raises ValueError if it does not
+    look like an email address.
+    """
+
+    email = str(text or "").strip()
+
+    if not email:
+        return ""
+
+    if len(email) > EMAIL_MAX_LENGTH or not EMAIL_PATTERN.fullmatch(email):
+        raise ValueError("That does not look like an email address.")
+
+    name, domain = email.rsplit("@", 1)
+
+    return f"{name}@{domain.lower()}"
+
+
+def set_email(user_id, text, now=None):
+    email = clean_email(text)
+
+    with closing(_connect()) as connection, connection:
+        _connect_emails(connection)
+
+        if not email:
+            connection.execute("DELETE FROM emails WHERE user_id = ?", (user_id,))
+            return
+
+        connection.execute(
+            "INSERT INTO emails (user_id, email, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (user_id) DO UPDATE SET "
+            "email = excluded.email, updated_at = excluded.updated_at",
+            (user_id, email, now or time.time())
+        )
+
+
+def get_email(user_id):
+    with closing(_connect()) as connection:
+        _connect_emails(connection)
+        row = connection.execute(
+            "SELECT email FROM emails WHERE user_id = ?", (user_id,)
+        ).fetchone()
+
+    return row[0] if row else ""
+
+
+def _connect_photos(connection):
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS photos (
+            user_id TEXT PRIMARY KEY,
+            jpeg BLOB NOT NULL,
+            updated_at REAL NOT NULL
+        )
+        """
+    )
+
+
+def square_jpeg(data):
+    """
+    Any image the browser sends -> PHOTO_SIZE x PHOTO_SIZE JPEG bytes,
+    cropped to the centre. Re-encoding drops whatever else the file
+    held (location and camera data, scripts in SVG-like payloads).
+    """
+
+    from io import BytesIO
+
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    if not data:
+        raise PhotoError("Choose a photo to upload.")
+
+    if len(data) > PHOTO_MAX_BYTES:
+        raise PhotoError("That photo is too large (the limit is 5 MB).")
+
+    try:
+        with Image.open(BytesIO(data)) as image:
+            if image.format not in ("JPEG", "PNG", "WEBP", "GIF"):
+                raise PhotoError("Use a JPEG, PNG, WebP or GIF image.")
+
+            if image.width * image.height > PHOTO_MAX_PIXELS:
+                raise PhotoError("That photo has too many pixels.")
+
+            image = ImageOps.exif_transpose(image).convert("RGB")
+            image = ImageOps.fit(
+                image, (PHOTO_SIZE, PHOTO_SIZE), Image.Resampling.LANCZOS
+            )
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        raise PhotoError("That file is not an image that can be read.")
+
+    out = BytesIO()
+    image.save(out, "JPEG", quality=85, optimize=True)
+
+    return out.getvalue()
+
+
+def set_photo(user_id, data, now=None):
+    """
+    Save an uploaded photo (raises PhotoError), or remove it if data is
+    None.
+    """
+
+    jpeg = None if data is None else square_jpeg(data)
+
+    with closing(_connect()) as connection, connection:
+        _connect_photos(connection)
+
+        if jpeg is None:
+            connection.execute("DELETE FROM photos WHERE user_id = ?", (user_id,))
+            return
+
+        connection.execute(
+            "INSERT INTO photos (user_id, jpeg, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (user_id) DO UPDATE SET "
+            "jpeg = excluded.jpeg, updated_at = excluded.updated_at",
+            (user_id, jpeg, now or time.time())
+        )
+
+
+def get_photo(user_id):
+    """
+    Returns (jpeg bytes, updated_at) or None.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_photos(connection)
+        row = connection.execute(
+            "SELECT jpeg, updated_at FROM photos WHERE user_id = ?", (user_id,)
+        ).fetchone()
+
+    return (bytes(row[0]), row[1]) if row else None
+
+
+def photo_version(user_id):
+    """
+    When the photo last changed (for the image address), or None.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_photos(connection)
+        row = connection.execute(
+            "SELECT updated_at FROM photos WHERE user_id = ?", (user_id,)
+        ).fetchone()
+
+    return row[0] if row else None
 
 
 # ============================================================

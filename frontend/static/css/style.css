@@ -339,11 +339,16 @@ main > .empty { margin-top: 40px; }
    SMALL SCREENS
    ============================================================ */
 
+/* When the menu and the account do not fit on one line, the menu takes
+   its own line, so the account stays at the top right. */
+@media (max-width: 1100px) {
+    .header-row { gap: 4px 20px; }
+    .site-nav { order: 3; width: 100%; }
+}
+
 @media (max-width: 800px) {
     .wrap { padding-left: 16px; padding-right: 16px; }
     .front-page { grid-template-columns: minmax(0, 1fr); }
-    .header-row { gap: 4px 20px; }
-    .site-nav { order: 3; width: 100%; }
     .auth { grid-template-columns: 1fr; }
     .auth-art { display: none; }
 }
@@ -387,6 +392,41 @@ textarea.about {
 }
 textarea.about:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .topics-form .note { max-width: 640px; margin-top: 6px; }
+
+/* Account: avatar in the header, photo and email on the profile page */
+.visually-hidden {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+}
+.account-link {
+    display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px;
+    border-radius: 999px; color: var(--text); text-decoration: none;
+}
+.account-link:hover, .account-link[aria-current] { background: var(--surface); }
+.account-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.avatar {
+    display: inline-flex; flex: none; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border-radius: 50%; object-fit: cover;
+    background: var(--accent); color: var(--page); font-weight: 700; font-size: 15px;
+}
+.avatar-large { width: 96px; height: 96px; font-size: 40px; }
+.account-details { margin: 8px 0 4px; padding: 0; border: 0; max-width: 640px; }
+.account-details legend { font-weight: 600; font-size: 18px; margin-bottom: 12px; padding: 0; }
+.account-details > label { display: block; font-weight: 600; margin: 18px 0 8px; }
+.account-details label span { font-weight: 400; color: var(--muted); }
+.photo-row { display: flex; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
+.photo-fields { flex: 1; min-width: 220px; }
+.photo-fields > label:first-child { display: block; font-weight: 600; margin-bottom: 8px; }
+.photo-fields input[type=file] { max-width: 100%; }
+.remove-photo { display: inline-flex; gap: 6px; align-items: center; margin-top: 8px; }
+.username-row { margin: 18px 0 0; }
+.username-row span { color: var(--muted); margin-right: 8px; }
+.text-input {
+    display: block; width: 100%; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--page);
+    color: var(--text); font: 16px/1.4 var(--sans);
+}
+.text-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Insights */
 .insights h2 { margin: 40px 0 12px; font-size: 24px; }
