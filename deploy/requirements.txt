@@ -16,3 +16,5 @@ transformers==5.20.2
 Werkzeug==2.2.2
 psycopg[binary]==3.2.13
 psycopg-pool==3.2.8
+# Profile photos are checked and re-encoded (user_store.square_jpeg).
+pillow==11.0.0

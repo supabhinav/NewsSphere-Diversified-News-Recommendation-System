@@ -15,17 +15,23 @@
         <fieldset class="account-details">
             <legend>Account</legend>
             <div class="photo-row">
+                <span id="photo-preview" class="photo-preview" data-letter="{{ session.get('username', '?')[:1]|upper }}">
                 {% if photo_version %}
                 <img class="avatar avatar-large" src="{{ url_for('profile_photo', v=photo_version) }}" alt="Your photo" width="96" height="96">
                 {% else %}
                 <span class="avatar avatar-large" aria-hidden="true">{{ session.get('username', '?')[:1]|upper }}</span>
                 {% endif %}
+                </span>
                 <div class="photo-fields">
                     <label for="photo">Photo <span>(optional)</span></label>
-                    <input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
-                    <p class="note">JPEG, PNG, WebP or GIF up to 5 MB. It is cropped to a square and only shown to you.</p>
+                    <input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif"
+                           aria-describedby="photo-help photo-status" data-max-bytes="{{ photo_max_bytes }}"
+                           data-save-url="{{ url_for('save_profile_photo') }}">
+                    <p id="photo-help" class="note">JPEG, PNG, WebP or GIF up to 5 MB. It is saved as soon as you choose it, cropped to a square and only shown to you.</p>
+                    <p id="photo-status" class="photo-status" role="status" aria-live="polite"></p>
+                    <button id="photo-remove" class="button button-quiet" type="button" {% if not photo_version %}hidden{% endif %}>Remove photo</button>
                     {% if photo_version %}
-                    <label class="remove-photo"><input type="checkbox" name="remove_photo" value="1"> Remove my photo</label>
+                    <noscript><label class="remove-photo"><input type="checkbox" name="remove_photo" value="1"> Remove my photo</label></noscript>
                     {% endif %}
                 </div>
             </div>
@@ -61,4 +67,95 @@
         <button class="button" type="submit">Save</button>
     </form>
 </section>
+
+<script>
+// The photo is saved as soon as it is chosen (without JavaScript it is
+// sent with the Save button instead), and every avatar on the page
+// updates at once.
+(function () {
+    const input = document.getElementById("photo");
+    const status = document.getElementById("photo-status");
+    const remove = document.getElementById("photo-remove");
+    const preview = document.getElementById("photo-preview");
+    const token = input.form.elements["csrf_token"].value;
+    const letter = preview.dataset.letter;
+    const maxBytes = Number(input.dataset.maxBytes);
+
+    function avatar(url, large) {
+        const size = large ? 96 : 32;
+        const element = document.createElement(url ? "img" : "span");
+        element.className = "avatar" + (large ? " avatar-large" : "");
+        if (url) {
+            element.src = url;
+            element.alt = large ? "Your photo" : "";
+            element.width = element.height = size;
+        } else {
+            element.textContent = letter;
+            element.setAttribute("aria-hidden", "true");
+        }
+        return element;
+    }
+
+    function show(url) {
+        preview.replaceChildren(avatar(url, true));
+        const corner = document.querySelector(".account-link .avatar");
+        if (corner) corner.replaceWith(avatar(url, false));
+        remove.hidden = !url;
+    }
+
+    function say(message, failed) {
+        status.textContent = message;
+        status.classList.toggle("photo-error", Boolean(failed));
+    }
+
+    // before: the avatar to put back if saving fails.
+    async function send(data, done, before) {
+        data.append("csrf_token", token);
+        say("Saving\u2026");
+        input.disabled = remove.disabled = true;
+
+        try {
+            const response = await fetch(input.dataset.saveUrl, {
+                method: "POST", body: data, credentials: "same-origin",
+                headers: { "Accept": "application/json" }
+            });
+            if (response.status === 413) throw new Error("That photo is too large (the limit is 5 MB).");
+            const answer = await response.json().catch(() => ({}));
+            if (!response.ok || answer.error !== undefined) {
+                throw new Error(answer.error || "The photo could not be saved. Please try again.");
+            }
+            show(answer.url);
+            say(done);
+        } catch (error) {
+            preview.innerHTML = before;
+            say(error.message, true);
+        } finally {
+            input.value = "";  // So Save does not send it again.
+            input.disabled = remove.disabled = false;
+        }
+    }
+
+    input.addEventListener("change", function () {
+        const file = input.files[0];
+        if (!file) return;
+        if (file.size > maxBytes) {
+            input.value = "";
+            say("That photo is too large (the limit is 5 MB).", true);
+            return;
+        }
+        const before = preview.innerHTML;
+        // Shown at once; replaced by the saved square version.
+        preview.replaceChildren(avatar(URL.createObjectURL(file), true));
+        const data = new FormData();
+        data.append("photo", file);
+        send(data, "Photo saved.", before);
+    });
+
+    remove.addEventListener("click", function () {
+        const data = new FormData();
+        data.append("remove", "1");
+        send(data, "Photo removed.", preview.innerHTML);
+    });
+})();
+</script>
 {% endblock %}

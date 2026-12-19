@@ -11,6 +11,7 @@
     --accent: #0b5f6b;
     --accent-text: #ffffff;
     --notice: #fdf3d8;
+    --danger: #b3261e;
     --art-light: 92%;
     --art-ink: 34%;
 
@@ -28,6 +29,7 @@
         --accent: #6cc5d1;
         --accent-text: #0c1a20;
         --notice: #3a321a;
+        --danger: #ff8a80;
         --art-light: 19%;
         --art-ink: 70%;
     }
@@ -58,6 +60,8 @@ a { color: inherit; }
 .wrap { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
 
 main { flex: 1; }
+
+[hidden] { display: none !important; }
 
 .skip-link { position: absolute; left: -999px; }
 .skip-link:focus { left: 24px; top: 8px; background: var(--page); padding: 8px; }
@@ -418,6 +422,10 @@ textarea.about:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .photo-fields { flex: 1; min-width: 220px; }
 .photo-fields > label:first-child { display: block; font-weight: 600; margin-bottom: 8px; }
 .photo-fields input[type=file] { max-width: 100%; }
+.photo-preview { display: inline-flex; flex: none; }
+.photo-status { min-height: 1.4em; margin: 6px 0 0; font-size: 14px; color: var(--accent); }
+.photo-status.photo-error { color: var(--danger); font-weight: 600; }
+#photo-remove { margin-top: 6px; }
 .remove-photo { display: inline-flex; gap: 6px; align-items: center; margin-top: 8px; }
 .username-row { margin: 18px 0 0; }
 .username-row span { color: var(--muted); margin-right: 8px; }

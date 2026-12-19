@@ -682,6 +682,45 @@ def test_photo_is_squared_served_only_to_its_owner_and_removable(client):
     assert client.get("/profile/photo").status_code == 404
 
 
+def test_photo_saves_as_soon_as_it_is_chosen(client):
+    from io import BytesIO
+
+    sign_up(client, "asha")
+    log_in(client, "asha")
+
+    page = client.get("/profile").get_data(as_text=True)
+    assert 'data-save-url="/profile/photo"' in page
+    assert 'id="photo-status"' in page and 'role="status"' in page
+
+    response = client.post("/profile/photo", data={
+        "csrf_token": csrf(client),
+        "photo": (BytesIO(image_bytes()), "me.png"),
+    }, content_type="multipart/form-data")
+    assert response.status_code == 200
+    url = response.get_json()["url"]
+    assert url.startswith("/profile/photo?v=")
+    assert client.get(url).mimetype == "image/jpeg"
+    assert url in client.get("/").get_data(as_text=True)
+
+    response = client.post("/profile/photo", data={
+        "csrf_token": csrf(client),
+        "photo": (BytesIO(b"not an image"), "me.png"),
+    }, content_type="multipart/form-data")
+    assert response.status_code == 400
+    assert "not an image" in response.get_json()["error"]
+    assert user_store.get_photo("asha") is not None  # The old one is kept.
+
+    response = post(client, "/profile/photo", remove="1")
+    assert response.get_json() == {"url": None}
+    assert user_store.get_photo("asha") is None
+
+    # Without the form's token nothing is saved.
+    client.post("/profile/photo", data={
+        "photo": (BytesIO(image_bytes()), "me.png"),
+    }, content_type="multipart/form-data")
+    assert user_store.get_photo("asha") is None
+
+
 def test_bad_photos_are_refused(client):
     from io import BytesIO
 

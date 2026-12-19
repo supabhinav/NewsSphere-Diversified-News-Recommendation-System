@@ -622,6 +622,7 @@ def topics():
         about_max=user_store.ABOUT_MAX_LENGTH,
         email=user_store.get_email(session["user_id"]),
         email_max=user_store.EMAIL_MAX_LENGTH,
+        photo_max_bytes=user_store.PHOTO_MAX_BYTES,
         chosen=set(user_store.get_topics(session["user_id"])),
         languages=language.LANGUAGES,
         chosen_languages=database.reader_languages(session["user_id"]),
@@ -646,6 +647,35 @@ def profile_photo():
     response.headers["X-Content-Type-Options"] = "nosniff"
 
     return response
+
+
+@app.route("/profile/photo", methods=["POST"])
+@login_required
+def save_profile_photo():
+    """
+    Saves (or with remove=1, removes) the photo as soon as it is chosen
+    on the profile page. Answers JSON: {"url": address or None} or
+    {"error": message}.
+    """
+
+    try:
+        if request.form.get("remove"):
+            user_store.set_photo(session["user_id"], None)
+        else:
+            upload = request.files.get("photo")
+            user_store.set_photo(
+                session["user_id"], upload.read() if upload else b""
+            )
+    except user_store.PhotoError as error:
+        return jsonify(error=str(error)), 400
+
+    version = user_store.photo_version(session["user_id"])
+    logger.info("Profile photo %s", "saved" if version else "removed")
+
+    return jsonify(
+        url=None if version is None
+        else url_for("profile_photo", v=int(version))
+    )
 
 
 @app.route("/insights")
