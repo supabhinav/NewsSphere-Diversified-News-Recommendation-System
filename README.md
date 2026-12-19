@@ -226,7 +226,7 @@ Future Recommendations
 
 ## Project Structure
 
-Diversified-News-Recommendation-System/
+NewsSphere-Diversified-News-Recommendation-System/
 |
 |-- backend/
 |   |-- app.py             routes, security headers, metrics
@@ -301,9 +301,9 @@ Diversified-News-Recommendation-System/
 
 ### 1. Clone the Repository
 
-git clone https://github.com/supabhinav/Diversified-News-Recommendation-System.git
+git clone https://github.com/supabhinav/NewsSphere-Diversified-News-Recommendation-System.git
 
-cd Diversified-News-Recommendation-System
+cd NewsSphere-Diversified-News-Recommendation-System
 
 ### 2. Create Virtual Environment
 
