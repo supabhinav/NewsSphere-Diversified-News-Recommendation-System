@@ -39,7 +39,7 @@ def _drop_tables():
 
     with psycopg.connect(POSTGRES_URL, autocommit=True) as connection:
         for table in ("users", "clicks", "topics", "languages", "impressions",
-                      "follows", "assistant"):
+                      "follows", "assistant", "profiles", "emails", "photos"):
             connection.execute(f"DROP TABLE IF EXISTS {table}")
 
 
@@ -100,3 +100,30 @@ def test_follows_and_assistant(store):
         "questions": 2, "answered": 1, "input_tokens": 10, "output_tokens": 5}
     user_store.clear_conversation("u")
     assert user_store.conversation("u") == []
+
+
+def test_profile_about_email_and_photo(store):
+    from io import BytesIO
+
+    from PIL import Image
+
+    user_store.set_about("u", "Space missions, NASA")
+    user_store.set_about("u", "Cricket")  # Replaced, not added.
+    assert user_store.get_about("u") == "Cricket"
+
+    user_store.set_email("u", "u@Example.com")
+    assert user_store.get_email("u") == "u@example.com"
+    user_store.set_email("u", "")
+    assert user_store.get_email("u") == ""
+
+    image = BytesIO()
+    Image.new("RGB", (300, 200), (10, 20, 30)).save(image, "PNG")
+    user_store.set_photo("u", image.getvalue(), now=1.0)
+    user_store.set_photo("u", image.getvalue(), now=2.0)
+    jpeg, version = user_store.get_photo("u")
+    assert isinstance(jpeg, bytes) and jpeg[:2] == b"\xff\xd8"  # A JPEG.
+    assert version == 2.0 and user_store.photo_version("u") == 2.0
+
+    user_store.set_photo("u", None)
+    assert user_store.get_photo("u") is None
+    assert user_store.get_about("other") == "" and user_store.get_photo("other") is None

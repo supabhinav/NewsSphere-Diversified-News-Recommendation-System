@@ -75,9 +75,22 @@ def _pool(url):
 
             # Hosted free databases allow few connections; a handful
             # shared by the site's threads is enough.
+            #
+            # Free databases sleep when unused (Neon after 5 minutes) and
+            # close the connections kept here. So a connection is checked
+            # before it is handed out and replaced if it was closed, and
+            # idle ones are closed after 4 minutes, before the database
+            # would. Waking takes under a second; connect_timeout and
+            # timeout leave room for that.
             _pools[url] = ConnectionPool(
-                url, min_size=1, max_size=int(os.environ.get("DATABASE_POOL_SIZE", 5)),
-                open=True, kwargs={"connect_timeout": 10},
+                url,
+                min_size=1,
+                max_size=int(os.environ.get("DATABASE_POOL_SIZE", 5)),
+                max_idle=240,
+                timeout=30,
+                check=ConnectionPool.check_connection,
+                open=True,
+                kwargs={"connect_timeout": 15},
             )
 
         return _pools[url]
