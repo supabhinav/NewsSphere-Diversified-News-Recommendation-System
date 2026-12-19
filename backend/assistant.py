@@ -9,16 +9,9 @@ Retrieval-augmented generation, one language-model call per question:
    answer only from them and cite them.
 3. The answer is shown with numbered sources linking to the story pages.
 
-Two providers:
-
-    gemini  Google's Gemini API. Has a free tier: create a key in Google
-            AI Studio and set GEMINI_API_KEY. The default.
-    claude  Anthropic's Claude API (paid per use). Uses Claude's own
-            citations, which point to the exact report. Set
-            ANTHROPIC_API_KEY, or run `ant auth login` on your machine.
-
-NEWSSPHERE_ASSISTANT_PROVIDER picks one; otherwise the first with a key
-is used. Without any, the page says the assistant is not set up.
+The model is Google's Gemini, which has a free tier: create a key in
+Google AI Studio and set GEMINI_API_KEY. Without a key, the page says the
+assistant is not set up.
 """
 
 import importlib.util
@@ -33,9 +26,6 @@ from .display import headline, summary
 
 logger = logging.getLogger(__name__)
 
-CLAUDE_MODEL = os.environ.get("NEWSSPHERE_CLAUDE_MODEL", "claude-opus-5-5")
-# Short chat answers: low effort is enough and keeps them quick.
-CLAUDE_EFFORT = os.environ.get("NEWSSPHERE_CLAUDE_EFFORT", "low")
 # Google's alias for its current Flash model, which the free tier covers.
 GEMINI_MODEL = os.environ.get("NEWSSPHERE_GEMINI_MODEL", "gemini-flash-latest")
 # A cap on what one answer can cost, as the site is public.
@@ -114,33 +104,12 @@ def gemini_ready():
     return bool(gemini_key()) and _installed("google.genai")
 
 
-def claude_ready():
-    """
-    True if credentials are probably available: an API key or token in
-    the environment, or a profile saved by `ant auth login`.
-    """
-
-    if not _installed("anthropic"):
-        return False
-
-    if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"):
-        return True
-
-    return os.path.isdir(os.path.join(os.path.expanduser("~"), ".config", "anthropic"))
-
-
 def provider():
     """
-    "gemini", "claude", or None when neither is set up.
+    "gemini", or None when no key is set.
     """
 
-    chosen = os.environ.get("NEWSSPHERE_ASSISTANT_PROVIDER", "").lower()
-    ready = {"gemini": gemini_ready, "claude": claude_ready}
-
-    if chosen in ready:
-        return chosen if ready[chosen]() else None
-
-    return next((name for name, check in ready.items() if check()), None)
+    return "gemini" if gemini_ready() else None
 
 
 def configured():
@@ -175,77 +144,11 @@ def documents(stories):
         )[:REPORTS_PER_SOURCE]
 
         blocks.append({
-            "type": "document",
-            "source": {
-                "type": "text",
-                "media_type": "text/plain",
-                "data": "\n".join(report_line(article) for article in reports),
-            },
             "title": story.title,
-            "citations": {"enabled": True},
+            "text": "\n".join(report_line(article) for article in reports),
         })
 
     return blocks
-
-
-def history_messages(turns):
-    """
-    Earlier questions and answers as plain text, for follow-up questions.
-    """
-
-    messages = []
-
-    for turn in turns[-HISTORY_TURNS:]:
-        messages.append({"role": "user", "content": turn["question"]})
-        messages.append({"role": "assistant", "content": turn["answer"] or "(no answer)"})
-
-    return messages
-
-
-def parse_claude(response, stories):
-    """
-    Answer segments [{"text", "sources": [1-based numbers]}] and the
-    sources that were cited, from Claude's citations.
-    """
-
-    if response.stop_reason == "refusal":
-        raise AssistantError("The assistant can't help with that question.")
-
-    segments = []
-    cited = []
-
-    for block in response.content:
-        if block.type != "text":
-            continue
-
-        numbers = []
-
-        for citation in block.citations or []:
-            index = getattr(citation, "document_index", None)
-
-            if index is None or not 0 <= index < len(stories):
-                continue
-
-            if index not in cited:
-                cited.append(index)
-
-            number = cited.index(index) + 1
-
-            if number not in numbers:
-                numbers.append(number)
-
-        if segments and not numbers and not segments[-1]["sources"]:
-            segments[-1]["text"] += block.text
-        else:
-            segments.append({"text": block.text, "sources": numbers})
-
-    if not segments:
-        raise AssistantError("The assistant gave no answer. Please try again.")
-
-    if response.stop_reason == "max_tokens":
-        segments.append({"text": " …(answer cut short)", "sources": []})
-
-    return segments, [stories[i] for i in cited]
 
 
 CITATION = re.compile(r"\s?\[(\d+(?:\s*,\s*\d+)*)\]")
@@ -292,7 +195,7 @@ def numbered_sources(stories):
     parts = []
 
     for number, block in enumerate(documents(stories), start=1):
-        parts.append(f"[{number}] {block['title']}\n{block['source']['data']}")
+        parts.append(f"[{number}] {block['title']}\n{block['text']}")
 
     return "\n\n".join(parts)
 
@@ -388,7 +291,7 @@ def ask(question, found_stories, history=(), client=None, today=None, use=None):
     Args:
         found_stories: Stories from news_search, best first.
         history: Earlier turns, dicts with "question" and "answer".
-        use: "gemini" or "claude"; by default provider().
+        use: "gemini"; by default provider().
     """
 
     question = question.strip()[:MAX_QUESTION_CHARS]
@@ -396,66 +299,7 @@ def ask(question, found_stories, history=(), client=None, today=None, use=None):
     today = today or pd.Timestamp.now(tz="UTC")
     use = use or provider()
 
-    if use == "gemini":
-        return ask_gemini(question, stories, history, today, client)
-
-    if use != "claude":
+    if use != "gemini":
         raise AssistantError("The assistant is not set up on this site.")
 
-    return ask_claude(question, stories, history, today, client)
-
-
-def ask_claude(question, stories, history, today, client=None):
-    import anthropic
-
-    if stories:
-        content = documents(stories) + [{
-            "type": "text",
-            "text": f"Today is {today:%A %d %B %Y}. Question: {question}",
-        }]
-    else:
-        content = (
-            f"Today is {today:%A %d %B %Y}. No news reports matched this question. "
-            f"Say so briefly and suggest a different question.\n\nQuestion: {question}"
-        )
-
-    client = client or anthropic.Anthropic(max_retries=2, timeout=60.0)
-
-    try:
-        response = client.beta.messages.create(
-            model=CLAUDE_MODEL,
-            max_tokens=MAX_TOKENS,
-            system=SYSTEM,
-            output_config={"effort": CLAUDE_EFFORT},
-            # If a safety classifier declines, the API retries the same
-            # request on a suitable model instead of failing.
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            messages=history_messages(list(history)) + [
-                {"role": "user", "content": content}
-            ],
-        )
-    except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
-        logger.exception("Assistant credentials were refused")
-        raise AssistantError("The assistant is not set up on this site.")
-    except anthropic.RateLimitError:
-        raise AssistantError("The assistant is busy. Please try again in a minute.")
-    except anthropic.BadRequestError as e:
-        logger.error("Assistant request rejected: %s", e.message)
-        raise AssistantError("The assistant could not answer that. Please rephrase.")
-    except anthropic.APIStatusError as e:
-        logger.error("Assistant API error %s: %s", e.status_code, e.message)
-        raise AssistantError("The assistant is unavailable right now.")
-    except anthropic.APIConnectionError:
-        logger.exception("Could not reach the Claude API")
-        raise AssistantError("The assistant could not be reached. Please try again.")
-
-    segments, sources = parse_claude(response, stories)
-
-    return {
-        "segments": segments,
-        "sources": sources,
-        "model": response.model,
-        "input_tokens": response.usage.input_tokens,
-        "output_tokens": response.usage.output_tokens,
-    }
+    return ask_gemini(question, stories, history, today, client)

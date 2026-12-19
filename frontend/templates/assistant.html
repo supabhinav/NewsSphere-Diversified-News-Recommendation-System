@@ -54,7 +54,7 @@
     </form>
     <p class="note">
         {{ left }} of {{ limit }} questions left today.
-        {% if provider == 'gemini' %}Answers by Google Gemini (free tier).{% elif provider == 'claude' %}Answers by Claude.{% endif %}
+        {% if provider == 'gemini' %}Answers by Google Gemini (free tier).{% endif %}
         Answers can be wrong: check the sources.
     </p>
     {% if turns %}

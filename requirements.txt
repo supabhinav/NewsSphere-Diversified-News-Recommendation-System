@@ -1,5 +1,4 @@
 # SQLAlchemy==1.4.0
-anthropic==2.22.0
 bcrypt==4.2.1
 blinker==1.9.0
 click==8.5.1

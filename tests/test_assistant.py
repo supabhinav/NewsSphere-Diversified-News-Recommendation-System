@@ -65,37 +65,13 @@ def test_empty_answer_is_an_error():
         assistant.ask("x", [], client=FakeGemini(text=None), use="gemini")
 
 
-def test_claude_citations_are_read():
-    grouped = stories.build_stories(EVENT)
-    citation = SimpleNamespace(document_index=1)
-    response = SimpleNamespace(
-        stop_reason="end_turn",
-        content=[
-            SimpleNamespace(type="thinking"),
-            SimpleNamespace(type="text", text="Rates held", citations=[citation]),
-            SimpleNamespace(type="text", text=" steady.", citations=None),
-        ],
-    )
-    segments, sources = assistant.parse_claude(response, grouped)
-
-    assert segments == [{"text": "Rates held", "sources": [1]}, {"text": " steady.", "sources": []}]
-    assert sources == [grouped[1]]
-
-    with pytest.raises(assistant.AssistantError):
-        assistant.parse_claude(SimpleNamespace(stop_reason="refusal", content=[]), grouped)
-
-
 def test_provider_choice(monkeypatch):
-    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTHROPIC_API_KEY",
-                 "ANTHROPIC_AUTH_TOKEN", "NEWSSPHERE_ASSISTANT_PROVIDER"):
+    for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(assistant.os.path, "isdir", lambda path: False)
 
     assert assistant.provider() is None
     monkeypatch.setenv("GEMINI_API_KEY", "k")
     assert assistant.provider() == "gemini"
-    monkeypatch.setenv("NEWSSPHERE_ASSISTANT_PROVIDER", "claude")
-    assert assistant.provider() is None  # Chosen, but has no key.
 
 
 @pytest.fixture
