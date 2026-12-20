@@ -1,3 +1,29 @@
+{%- macro section_links() -%}
+<a href="{{ url_for('home') }}"
+   {% if request.endpoint == 'home' %}aria-current="page"{% endif %}>Top stories</a>
+<a href="{{ url_for('recommendations') }}"
+   {% if request.endpoint == 'recommendations' %}aria-current="page"{% endif %}>For you</a>
+<a href="{{ url_for('digest') }}"
+   {% if request.endpoint == 'digest' %}aria-current="page"{% endif %}>Digest</a>
+<a href="{{ url_for('stories_page') }}"
+   {% if request.endpoint in ('stories_page', 'story_page') %}aria-current="page"{% endif %}>Stories</a>
+<a href="{{ url_for('trends') }}"
+   {% if request.endpoint == 'trends' %}aria-current="page"{% endif %}>Trends</a>
+<a href="{{ url_for('assistant_page') }}"
+   {% if request.endpoint == 'assistant_page' %}aria-current="page"{% endif %}>Ask</a>
+<a href="{{ url_for('search') }}"
+   {% if request.endpoint == 'search' %}aria-current="page"{% endif %}>Search</a>
+<a href="{{ url_for('insights_page') }}"
+   {% if request.endpoint == 'insights_page' %}aria-current="page"{% endif %}>Insights</a>
+{%- endmacro -%}
+{%- macro avatar(large=False) -%}
+{% set size = 64 if large else 32 %}
+{% if photo_version %}
+<img class="avatar{{ ' avatar-panel' if large }}" src="{{ url_for('profile_photo', v=photo_version) }}" alt="" width="{{ size }}" height="{{ size }}">
+{% else %}
+<span class="avatar{{ ' avatar-panel' if large }}" aria-hidden="true">{{ session.get('username', '?')[:1]|upper }}</span>
+{% endif %}
+{%- endmacro -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -8,6 +34,8 @@
     <meta name="theme-color" content="#11181f" media="(prefers-color-scheme: dark)">
     <title>{% block title %}NewsSphere{% endblock %}</title>
     <link rel="icon" href="data:,">
+    {# Phones get the menu button only where the slide-out panel works. #}
+    <script>if (window.HTMLDialogElement) document.documentElement.classList.add("has-panel");</script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
@@ -20,43 +48,68 @@
 
         {% if session.get('user_id') %}
         <nav class="site-nav" aria-label="Main">
-            <a href="{{ url_for('home') }}"
-               {% if request.endpoint == 'home' %}aria-current="page"{% endif %}>Top stories</a>
-            <a href="{{ url_for('recommendations') }}"
-               {% if request.endpoint == 'recommendations' %}aria-current="page"{% endif %}>For you</a>
-            <a href="{{ url_for('digest') }}"
-               {% if request.endpoint == 'digest' %}aria-current="page"{% endif %}>Digest</a>
-            <a href="{{ url_for('stories_page') }}"
-               {% if request.endpoint in ('stories_page', 'story_page') %}aria-current="page"{% endif %}>Stories</a>
-            <a href="{{ url_for('trends') }}"
-               {% if request.endpoint == 'trends' %}aria-current="page"{% endif %}>Trends</a>
-            <a href="{{ url_for('assistant_page') }}"
-               {% if request.endpoint == 'assistant_page' %}aria-current="page"{% endif %}>Ask</a>
-            <a href="{{ url_for('search') }}"
-               {% if request.endpoint == 'search' %}aria-current="page"{% endif %}>Search</a>
-            <a href="{{ url_for('insights_page') }}"
-               {% if request.endpoint == 'insights_page' %}aria-current="page"{% endif %}>Insights</a>
+            {{ section_links() }}
         </nav>
 
         <div class="account">
-            <a class="account-link" href="{{ url_for('topics') }}" title="Your profile"
+            <a class="account-link" href="{{ url_for('topics') }}" title="Your account"
+               data-open-panel aria-haspopup="dialog" aria-controls="account-panel"
                {% if request.endpoint == 'topics' %}aria-current="page"{% endif %}>
-                {% if photo_version %}
-                <img class="avatar" src="{{ url_for('profile_photo', v=photo_version) }}" alt="" width="32" height="32">
-                {% else %}
-                <span class="avatar" aria-hidden="true">{{ session.get('username', '?')[:1]|upper }}</span>
-                {% endif %}
+                {{ avatar() }}
                 <span class="account-name">{{ session.get('username') }}</span>
-                <span class="visually-hidden">: your profile</span>
+                <span class="visually-hidden">: your account</span>
             </a>
-            <form method="POST" action="{{ url_for('logout') }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button class="button button-quiet" type="submit">Log out</button>
-            </form>
+            <button class="menu-button" type="button" data-open-panel
+                    aria-haspopup="dialog" aria-controls="account-panel">
+                <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+                    <path d="M3 6h16M3 11h16M3 16h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                <span class="visually-hidden">Menu</span>
+            </button>
+            <noscript>
+                <form method="POST" action="{{ url_for('logout') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button class="button button-quiet" type="submit">Log out</button>
+                </form>
+            </noscript>
         </div>
         {% endif %}
     </div>
 </header>
+
+{% if session.get('user_id') %}
+<dialog class="panel" id="account-panel" aria-label="Menu and account">
+    <div class="panel-inner">
+        <button class="panel-close" type="button" data-close-panel>
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <span class="visually-hidden">Close</span>
+        </button>
+
+        {# On phones the sections live here instead of in the header. #}
+        <nav class="panel-nav" aria-label="Sections">
+            {{ section_links() }}
+        </nav>
+
+        <section class="panel-account" aria-label="Your account">
+            <div class="panel-who">
+                {{ avatar(large=True) }}
+                <div>
+                    <p class="panel-name">{{ session.get('username') }}</p>
+                    <p class="panel-email">{{ reader_email or "No email added" }}</p>
+                </div>
+            </div>
+            <a class="button panel-edit" href="{{ url_for('topics') }}">Edit profile</a>
+            <form method="POST" action="{{ url_for('logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="button button-quiet panel-logout" type="submit">Log out</button>
+            </form>
+        </section>
+    </div>
+</dialog>
+<script src="{{ url_for('static', filename='js/panel.js') }}" defer></script>
+{% endif %}
 
 <main class="wrap" id="main">
     {% for message in get_flashed_messages() %}

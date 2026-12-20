@@ -583,3 +583,73 @@ h1, h2, h3, p, li, td, th { overflow-wrap: break-word; }
     position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: cover; border-radius: 4px;
 }
+
+
+/* ============================================================
+   SLIDE-OUT PANEL: the account everywhere, the sections on phones
+   ============================================================ */
+
+.menu-button, .panel-close {
+    display: none; align-items: center; justify-content: center;
+    width: 44px; height: 44px; padding: 0;
+    border: 0; border-radius: 50%; background: none; color: var(--text);
+    cursor: pointer;
+}
+.menu-button:hover, .panel-close:hover { background: var(--surface); }
+.panel-close { display: inline-flex; margin: 0 0 4px auto; }
+
+.panel {
+    position: fixed; inset: 0 0 0 auto;
+    width: min(340px, 88vw); height: 100%; max-width: none; max-height: none;
+    margin: 0; padding: 0;
+    border: 0; border-left: 1px solid var(--line);
+    background: var(--page); color: var(--text);
+    box-shadow: -8px 0 24px rgb(0 0 0 / 0.12);
+}
+.panel::backdrop { background: rgb(0 0 0 / 0.4); }
+.panel[open] { animation: panel-in 0.2s ease-out; }
+.panel[open]::backdrop { animation: backdrop-in 0.2s ease-out; }
+.panel.closing { animation: panel-out 0.16s ease-in forwards; }
+.panel.closing::backdrop { animation: backdrop-in 0.16s ease-in reverse forwards; }
+@keyframes panel-in { from { transform: translateX(100%); } }
+@keyframes panel-out { to { transform: translateX(100%); } }
+@keyframes backdrop-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+    .panel[open], .panel[open]::backdrop { animation: none; }
+}
+body:has(.panel[open]) { overflow: hidden; }
+
+.panel-inner {
+    display: flex; flex-direction: column; gap: 12px;
+    min-height: 100%; padding: 12px 20px 24px;
+}
+
+/* The sections are in the header on wider screens. */
+.panel-nav { display: none; }
+.panel-nav a {
+    display: block; padding: 12px 12px; border-radius: 6px;
+    color: var(--text); font-weight: 600; text-decoration: none;
+}
+.panel-nav a:hover { background: var(--surface); }
+.panel-nav a[aria-current] {
+    background: var(--surface); box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.panel-account { display: flex; flex-direction: column; gap: 12px; }
+.panel-who { display: flex; align-items: center; gap: 14px; margin-bottom: 4px; }
+.avatar-panel { width: 64px; height: 64px; font-size: 28px; }
+.panel-name { font-weight: 700; font-size: 18px; overflow-wrap: anywhere; }
+.panel-email { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.panel-account form { display: block; }
+.panel-edit, .panel-logout { display: block; width: 100%; text-align: center; }
+.panel-logout { padding: 11px 20px; font-size: 16px; cursor: pointer; }
+
+@media (max-width: 800px) {
+    /* Where the panel works, the header is just the name and a menu button. */
+    .has-panel .site-nav, .has-panel .account-link { display: none; }
+    .has-panel .menu-button { display: inline-flex; }
+    .has-panel .header-row { min-height: 56px; padding-bottom: 8px; }
+    .has-panel .account { padding-bottom: 0; }
+    .panel-nav { display: block; }
+    .panel-account { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); }
+}

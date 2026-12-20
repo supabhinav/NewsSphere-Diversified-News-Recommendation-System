@@ -443,6 +443,7 @@ def reader_avatar():
     """
     The photo shown in the header: its version for the address (so a new
     photo is not hidden by the cache), or None for the initial instead.
+    Also the email, shown only to its owner in the account panel.
     """
 
     if not session.get("user_id"):
@@ -454,7 +455,16 @@ def reader_avatar():
         logger.exception("Could not read the reader's photo")
         version = None
 
-    return {"photo_version": None if version is None else int(version)}
+    try:
+        email = user_store.get_email(session["user_id"])
+    except Exception:
+        logger.exception("Could not read the reader's email")
+        email = ""
+
+    return {
+        "photo_version": None if version is None else int(version),
+        "reader_email": email or "",
+    }
 
 
 @app.template_filter("answer_html")

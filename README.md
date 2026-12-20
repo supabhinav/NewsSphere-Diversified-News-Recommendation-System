@@ -36,7 +36,7 @@ Tested on a day of MIND-small that the models never saw during training:
 - **Top stories** from Google News and RSS feeds of The Hindu, Indian Express, BBC, NDTV,
   Al Jazeera, Times of India, News18 Hindi, Amar Ujala and ABP Live (refreshed every hour)
 - **For you**: personal recommendations, each with a reason ("Because you read ...")
-- **Profile** (avatar at the top right): optional photo and email, and an About me written in
+- **Profile** (the avatar at the top right opens a slide-out account panel, which on phones also holds the menu): optional photo and email, and an About me written in
   your own words that shapes For you
 - **Stories**: one event from many publishers, with a coverage comparison and a timeline
 - Follow a story, topic trends, a daily digest, and search

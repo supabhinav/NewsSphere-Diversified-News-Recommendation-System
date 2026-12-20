@@ -623,6 +623,43 @@ def test_profile_link_is_the_avatar_at_the_top_right(client):
     assert "/profile" not in nav
 
 
+def test_account_panel_has_the_account_and_the_sections(client):
+    sign_up(client, "asha")
+    log_in(client, "asha")
+    post(client, "/profile", email="asha@example.com", about="Cricket")
+
+    page = client.get("/recommendations").get_data(as_text=True)
+    panel = page[page.index('id="account-panel"'):page.index("</dialog>")]
+
+    # Who is signed in, where to edit it, and how to leave.
+    assert "asha@example.com" in panel
+    assert 'href="/profile"' in panel
+    assert 'action="/logout"' in panel and "csrf_token" in panel
+
+    # The same sections as the header (shown here on phones), with the
+    # current one marked.
+    nav = panel[panel.index('class="panel-nav"'):panel.index("</nav>")]
+    for address in ("/recommendations", "/digest", "/stories", "/trends", "/search"):
+        assert f'href="{address}"' in nav
+    assert 'href="/recommendations"\n   aria-current="page"' in nav
+
+    # Both the avatar and the phone's menu button open it; without the
+    # script, the avatar is still a link and Log out is still there.
+    assert page.count('aria-controls="account-panel"') == 2
+    assert "<noscript>" in page and "js/panel.js" in page
+    assert client.get("/static/js/panel.js").status_code == 200
+
+
+def test_account_panel_without_an_email(client):
+    sign_up(client, "ravi")
+    log_in(client, "ravi")
+    assert "No email added" in client.get("/").get_data(as_text=True)
+
+
+def test_logged_out_pages_have_no_panel(client):
+    assert 'id="account-panel"' not in client.get("/login").get_data(as_text=True)
+
+
 def test_email_is_optional_checked_and_private(client):
     assert user_store.clean_email("") == ""
     assert user_store.clean_email(" Asha@Example.COM ") == "Asha@example.com"
