@@ -3,7 +3,7 @@
 {% block body %}
 <main class="auth">
     <div class="auth-panel">
-        <p class="brand">NewsSphere</p>
+        <p class="brand">{{ logo() }}NewsSphere</p>
         <h1>{% block heading %}{% endblock %}</h1>
 
         {% for message in get_flashed_messages() %}

@@ -966,3 +966,25 @@ def test_every_page_shows_the_author(client):
     sign_up(client, "credit_reader")
     post(client, "/login", username="credit_reader", password="secret")
     assert "Made by <strong>Abhinav Jha</strong>" in client.get("/").get_data(as_text=True)
+
+
+def test_site_icon_for_tabs_bookmarks_and_home_screens(client):
+    for page in ("/login", "/signup"):
+        html = client.get(page).get_data(as_text=True)
+        assert 'rel="icon" href="/static/images/icon.svg"' in html
+        assert 'rel="apple-touch-icon"' in html
+        assert 'rel="manifest" href="/manifest.webmanifest"' in html
+        assert 'class="logo"' in html
+
+    for path in ("/static/images/icon.svg", "/static/images/icon-32.png",
+                 "/static/images/apple-touch-icon.png", "/static/images/icon-192.png",
+                 "/static/images/icon-512.png"):
+        assert client.get(path).status_code == 200, path
+
+    icon = client.get("/favicon.ico")
+    assert icon.status_code == 200 and icon.data[:4] == b"\x00\x00\x01\x00"
+
+    manifest = client.get("/manifest.webmanifest")
+    assert manifest.mimetype == "application/manifest+json"
+    assert manifest.json["name"] == "NewsSphere"
+    assert {i["sizes"] for i in manifest.json["icons"]} >= {"192x192", "512x512"}

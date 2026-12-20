@@ -824,6 +824,44 @@ def health_status():
     }
 
 
+IMAGES = os.path.join(BASE_DIR, "frontend", "static", "images")
+
+
+@app.route("/favicon.ico")
+def favicon():
+    """Some browsers and search engines ask here, whatever the page says."""
+
+    return send_from_directory(IMAGES, "favicon.ico", max_age=7 * 86400,
+                               mimetype="image/vnd.microsoft.icon")
+
+
+@app.route("/manifest.webmanifest")
+def web_manifest():
+    """Name and icon for "Add to Home screen" on phones."""
+
+    manifest = {
+        "name": "NewsSphere",
+        "short_name": "NewsSphere",
+        "description": "Personalized news, broader perspectives.",
+        "start_url": url_for("home"),
+        "display": "standalone",
+        "background_color": "#ffffff",
+        "theme_color": "#0b5f6b",
+        "icons": [
+            {"src": url_for("static", filename="images/icon-192.png"),
+             "sizes": "192x192", "type": "image/png"},
+            {"src": url_for("static", filename="images/icon-512.png"),
+             "sizes": "512x512", "type": "image/png"},
+            {"src": url_for("static", filename="images/icon.svg"),
+             "sizes": "any", "type": "image/svg+xml"},
+        ],
+    }
+    response = jsonify(manifest)
+    response.mimetype = "application/manifest+json"
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
 @app.route("/healthz")
 def healthz():
     return jsonify(health_status())

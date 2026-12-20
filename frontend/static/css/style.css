@@ -89,6 +89,13 @@ main { flex: 1; }
     text-decoration: none;
 }
 
+/* The globe beside the name: the accent colour, with lines in the page
+   colour, so it suits light and dark mode. */
+.brand { display: inline-flex; align-items: center; gap: 8px; }
+.logo { flex: none; }
+.logo-globe { fill: var(--accent); }
+.logo-lines { stroke: var(--page); stroke-linecap: round; }
+
 .site-nav { display: flex; flex-wrap: wrap; gap: 0 20px; }
 
 .site-nav a {
