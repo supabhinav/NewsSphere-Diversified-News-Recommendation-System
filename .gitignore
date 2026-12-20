@@ -13,3 +13,6 @@ data/mind/
 models/news_model_early.pt
 build/
 gpu_results/
+
+# Downloaded with: python -m backend.multilingual --download
+models/multilingual/
