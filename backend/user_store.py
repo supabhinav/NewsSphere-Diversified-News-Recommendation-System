@@ -145,6 +145,22 @@ def register(username, password):
         return _add_user(username, generate_password_hash(password))
 
 
+PASSWORD_MIN_LENGTH = 8
+
+
+def change_password(username, current, new):
+    """
+    Replace the password, if `current` is right. Returns True if changed.
+    """
+
+    # Checked first, outside the lock: authenticate() takes it too.
+    if not authenticate(username, current):
+        return False
+    with _users_lock:
+        _set_hash(username, generate_password_hash(new))
+    return True
+
+
 # ============================================================
 # CLICKS
 # ============================================================

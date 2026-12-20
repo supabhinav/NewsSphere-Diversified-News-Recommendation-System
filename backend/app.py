@@ -637,7 +637,53 @@ def topics():
         languages=language.LANGUAGES,
         chosen_languages=database.reader_languages(session["user_id"]),
         multilingual=multilingual.available(),
+        password_min=user_store.PASSWORD_MIN_LENGTH,
     )
+
+
+@app.route("/profile/password", methods=["POST"])
+@login_required
+def change_password():
+    """
+    A new password, given the current one. Wrong guesses count towards the
+    same limit as logins, so this cannot be used to guess a password.
+    """
+
+    user = session["user_id"]
+    current = request.form.get("current_password", "")
+    new = request.form.get("new_password", "")
+    keys = ("user:" + user.lower(), "address:" + (request.remote_addr or ""))
+    back = redirect(url_for("topics") + "#password")
+
+    if logins.blocked(*keys):
+        flash("Too many wrong passwords. Please wait a few minutes.")
+        return back
+    if len(new) < user_store.PASSWORD_MIN_LENGTH:
+        flash(f"The new password needs at least {user_store.PASSWORD_MIN_LENGTH} characters.")
+        return back
+    if new != request.form.get("confirm_password", ""):
+        flash("The new passwords do not match.")
+        return back
+    if new == current:
+        flash("The new password is the same as the current one.")
+        return back
+
+    try:
+        changed = user_store.change_password(user, current, new)
+    except Exception:
+        logger.exception("Could not change the password")
+        flash("Unable to change the password. Please try again.")
+        return back
+
+    if not changed:
+        logins.failed(*keys)
+        flash("The current password is not right.")
+        return back
+
+    logins.succeeded(*keys)
+    logger.info("Password changed: %s", user)
+    flash("Your password has been changed.")
+    return back
 
 
 @app.route("/profile/photo")

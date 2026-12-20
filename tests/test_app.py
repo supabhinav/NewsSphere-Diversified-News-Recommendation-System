@@ -988,3 +988,39 @@ def test_site_icon_for_tabs_bookmarks_and_home_screens(client):
     assert manifest.mimetype == "application/manifest+json"
     assert manifest.json["name"] == "NewsSphere"
     assert {i["sizes"] for i in manifest.json["icons"]} >= {"192x192", "512x512"}
+
+
+def test_change_password(client):
+    sign_up(client, "asha", password="old-password")
+    log_in(client, "asha", password="old-password")
+    assert 'action="/profile/password"' in client.get("/profile").get_data(as_text=True)
+
+    def change(current, new, confirm=None):
+        response = post(client, "/profile/password", current_password=current,
+                        new_password=new, confirm_password=new if confirm is None else confirm)
+        assert response.location == "/profile#password"
+        return client.get("/profile").get_data(as_text=True)
+
+    assert "at least 8 characters" in change("old-password", "short")
+    assert "do not match" in change("old-password", "new-password", "other-password")
+    assert "same as the current" in change("old-password", "old-password")
+    assert "not right" in change("wrong-guess", "new-password")
+    assert "has been changed" in change("old-password", "new-password")
+
+    post(client, "/logout")
+    assert log_in(client, "asha", password="old-password").location == "/login"
+    assert log_in(client, "asha", password="new-password").location == "/"
+
+
+def test_change_password_needs_login_and_limits_guesses(client):
+    assert post(client, "/profile/password", current_password="x",
+                new_password="new-password", confirm_password="new-password").location == "/login"
+
+    sign_up(client, "ravi", password="right-password")
+    log_in(client, "ravi", password="right-password")
+    for _ in range(10):
+        post(client, "/profile/password", current_password="wrong",
+             new_password="new-password", confirm_password="new-password")
+    post(client, "/profile/password", current_password="right-password",
+         new_password="new-password", confirm_password="new-password")
+    assert "Too many wrong passwords" in client.get("/profile").get_data(as_text=True)

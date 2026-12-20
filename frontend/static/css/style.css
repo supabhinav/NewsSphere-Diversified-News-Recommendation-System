@@ -660,3 +660,10 @@ body:has(.panel[open]) { overflow: hidden; }
     .panel-nav { display: block; }
     .panel-account { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); }
 }
+
+/* Change password, below the profile form */
+.password-form { max-width: 640px; margin-top: 40px; padding-top: 28px; border-top: 1px solid var(--line); }
+.password-form h2 { font-size: 22px; margin-bottom: 4px; }
+.password-form label { display: block; font-weight: 600; margin: 16px 0 8px; }
+.password-form label span { font-weight: 400; color: var(--muted); }
+.password-form .button { margin-top: 20px; }
