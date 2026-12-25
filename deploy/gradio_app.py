@@ -23,6 +23,11 @@ import uvicorn  # noqa: E402
 from a2wsgi import WSGIMiddleware  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 
+from backend import fetch_model  # noqa: E402
+
+# Before the site loads its model (make_space.py --fetch-model).
+fetch_model.install()
+
 from backend import database, live_news, neural, news_search  # noqa: E402
 from backend.app import app as site  # noqa: E402
 from backend.display import headline  # noqa: E402

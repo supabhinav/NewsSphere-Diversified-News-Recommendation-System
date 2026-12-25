@@ -3,15 +3,19 @@ Collect the files for a Hugging Face Space in build/space.
 
     python -m deploy.make_space            # Gradio Space (free on ZeroGPU)
     python -m deploy.make_space --docker   # Docker Space (paid hardware)
+    python -m deploy.make_space --fetch-model   # the site downloads the large model files
 
 Only what the website needs is included: no training data, no evaluation
 code and none of the precomputed files that are no longer read.
 """
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import shutil
+import subprocess
 
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -94,11 +98,52 @@ def gradio_space():
         f.write(text)
 
 
+# Too large for the storage of a free Space next to their older versions.
+FETCHED = ["models/pretrained.pt", "models/pretrained_vectors.npz"]
+WITH_FETCHED = ["models/blend.json", "models/language_model"]
+LARGE_FILE_ADDRESS = (
+    "https://media.githubusercontent.com/media/supabhinav/"
+    "NewsSphere-Diversified-News-Recommendation-System/{commit}/{path}"
+)
+
+
+def fetch_model_at_start():
+    """
+    Leave the large model files out; the site downloads them from the
+    commit on GitHub that is checked out here (backend/fetch_model.py).
+    """
+
+    commit = subprocess.check_output(
+        ["git", "log", "-1", "--format=%H", "--", *FETCHED], cwd=ROOT, text=True
+    ).strip()
+    fetch = os.path.join(TARGET, "models", "fetch")
+    os.makedirs(fetch)
+    files = {}
+
+    for path in FETCHED:
+        with open(os.path.join(TARGET, path), "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+
+        os.remove(os.path.join(TARGET, path))
+        files[os.path.basename(path)] = {
+            "url": LARGE_FILE_ADDRESS.format(commit=commit, path=path), "sha256": digest
+        }
+
+    for path in WITH_FETCHED:
+        shutil.move(os.path.join(TARGET, path), fetch)
+
+    with open(os.path.join(fetch, "files.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(files, f, indent=1)
+
+
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--fetch-model", action="store_true",
+                        help="the site downloads the large model files from GitHub")
     parser.add_argument("--docker", action="store_true",
                         help="a Docker Space instead of a Gradio one")
-    docker = parser.parse_args().docker
+    arguments = parser.parse_args()
+    docker = arguments.docker
     shutil.rmtree(TARGET, ignore_errors=True)
 
     for source, target in FILES.items():
@@ -125,6 +170,9 @@ def main():
 
     if not docker:
         gradio_space()
+
+    if arguments.fetch_model:
+        fetch_model_at_start()
 
     with open(os.path.join(TARGET, ".gitattributes"), "w") as f:
         f.write(GITATTRIBUTES)

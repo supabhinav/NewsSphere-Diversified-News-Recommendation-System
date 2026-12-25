@@ -225,7 +225,8 @@ This refuses a model whose test AUC is not better than the current one. It needs
 
 The site needs about 1.2 GB of memory, so it runs on a free Hugging Face Space (Gradio SDK,
 ZeroGPU hardware). `python -m deploy.make_space` builds the Space folder in `build/space`, which
-is uploaded with `hf upload`. Secrets set in the Space: `SECRET_KEY`, `GEMINI_API_KEY`, and
+is uploaded with `hf upload`. With `--fetch-model` the large model files are left out and the Space
+downloads them from GitHub when it starts, which saves its limited storage. Secrets set in the Space: `SECRET_KEY`, `GEMINI_API_KEY`, and
 optionally `DATABASE_URL` for a Postgres database so accounts survive restarts, and the four
 `GOOGLE_` and `GMAIL_` values for Google login and email. A sleeping Space sends no digests; one
 missed is sent if the Space wakes within 6 hours.
