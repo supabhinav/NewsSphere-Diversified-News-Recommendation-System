@@ -333,11 +333,59 @@ def in_languages(article, languages):
     return language.of_article(article) in languages
 
 
-def get_trending_news(limit=10, languages=language.DEFAULT):
+# Twice as many readers count as much as being this much newer. Sorted
+# by readers alone, the most read story would stay first for days.
+HOURS_PER_DOUBLING = 6.0
+
+
+def top_story_scores(readers, dates, now=None):
     """
-    Live news, most read and then newest first, taking one article
-    per category in turn. Falls back to the most read historical
+    How high each article belongs in the top stories, in hours: its age
+    (negative) plus what its readers are worth.
+
+    Args:
+        readers (Series): How many people opened each article.
+        dates (Series): When each was published. Without a date it counts
+            as old as live news gets.
+    """
+
+    now = now or pd.Timestamp.now(tz="UTC")
+    age = ((now - dates).dt.total_seconds() / 3600).clip(lower=0)
+
+    return (
+        HOURS_PER_DOUBLING * np.log2(1 + readers)
+        - age.fillna(24 * live_news.MAX_AGE_DAYS)
+    )
+
+
+def unopened_first(articles, opened, grouped):
+    """
+    Move the first article whose story the reader has not opened to the
+    front. The others keep their order.
+    """
+
+    stories_opened = {
+        grouped.of_article[news_id].id
+        for news_id in opened if news_id in grouped.of_article
+    }
+
+    for i, article in enumerate(articles):
+        if (article["News_ID"] not in opened
+                and article.get("Story_ID") not in stories_opened):
+            return [article] + articles[:i] + articles[i + 1:]
+
+    return articles
+
+
+def get_trending_news(limit=10, languages=language.DEFAULT, opened=()):
+    """
+    Live news, newest and most read first (top_story_scores), taking one
+    article per category in turn. Falls back to the most read historical
     articles when there is no live news. Only articles in `languages`.
+
+    Args:
+        opened: IDs of the articles this reader has opened. One of those
+            does not take the first place while there is another.
     """
 
     live = current_live_news()
@@ -361,35 +409,31 @@ def get_trending_news(limit=10, languages=language.DEFAULT):
     if articles.empty:
         return []
 
-    articles["clicks"] = (
-        articles["News_ID"].map(clicks).fillna(0)
+    articles["score"] = top_story_scores(
+        articles["News_ID"].map(clicks).fillna(0),
+        live_news.parse_dates(articles["Published_Date"])
     )
-    articles["date"] = live_news.parse_dates(articles["Published_Date"])
 
-    articles = articles.sort_values(
-        ["clicks", "date"],
-        ascending=False,
-        na_position="last",
-        kind="stable"
-    )
+    articles = articles.sort_values("score", ascending=False, kind="stable")
     articles["turn"] = articles.groupby("Category").cumcount()
 
     articles = articles.sort_values(
-        ["turn", "clicks", "date"],
-        ascending=[True, False, False],
-        na_position="last",
-        kind="stable"
+        ["turn", "score"], ascending=[True, False], kind="stable"
     ).head(3 * limit)
 
-    return one_per_story(
+    grouped = current_stories()
+    top = one_per_story(
         [
             live_article(row)
             for row in articles.drop(
-                columns=["clicks", "date", "turn"]
+                columns=["score", "turn"]
             ).to_dict(orient="records")
         ],
-        limit
+        limit,
+        grouped
     )
+
+    return unopened_first(top, set(opened), grouped)
 
 
 # ============================================================

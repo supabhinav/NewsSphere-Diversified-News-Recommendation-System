@@ -240,7 +240,11 @@ def recommendations_for(user_id):
 def home():
     try:
         trending_news = get_trending_news(
-            languages=database.reader_languages(session["user_id"])
+            languages=database.reader_languages(session["user_id"]),
+            opened=[
+                news_id for news_id, _, _
+                in user_store.get_clicks(session["user_id"])
+            ],
         )
     except Exception:
         logger.exception("Trending news failed")

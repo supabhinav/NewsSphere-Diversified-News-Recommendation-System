@@ -419,6 +419,41 @@ def test_live_news_refresh(client, monkeypatch):
     assert "s1" in ids_of(database.get_recommended_news("new", 20))
 
 
+def test_first_top_story_changes(client, monkeypatch):
+    now = pd.Timestamp.now(tz="UTC")
+
+    def articles(*rows):
+        return pd.concat([
+            make_live([(news_id, category)], str(now - pd.Timedelta(hours=hours)))
+            for news_id, category, hours in rows
+        ])
+
+    def first(**kwargs):
+        return ids_of(database.get_trending_news(**kwargs))[0]
+
+    assert refresh(monkeypatch, articles(
+        ("read", "SPORTS", 9), ("new", "TECH", 4), ("older", "HEALTH", 20)
+    ))
+    assert first() == "new"
+
+    # Readers move a story up: three count like twelve hours.
+    for reader in ("a", "b", "c"):
+        user_store.add_click(reader, "read")
+
+    assert first() == "read"
+
+    # But not for ever: newer stories pass it as it gets older.
+    assert refresh(monkeypatch, articles(
+        ("read", "SPORTS", 40), ("new", "TECH", 4)
+    ))
+    assert first() == "new"
+
+    # The first place goes to a story this reader has not opened yet.
+    assert first(opened={"new"}) != "new"
+    everything = {"read", "new", "older"}
+    assert first(opened=everything) == "new"
+
+
 # ------------------------------------------------------------
 # Pages
 # ------------------------------------------------------------

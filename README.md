@@ -36,7 +36,8 @@ Tested on a day of MIND-small that the models never saw during training:
 
 - Sign up, log in, pick topics and languages
 - **Top stories** from Google News and RSS feeds of The Hindu, Indian Express, BBC, NDTV,
-  Al Jazeera, Times of India, News18 Hindi, Amar Ujala and ABP Live (refreshed every hour)
+  Al Jazeera, Times of India, News18 Hindi, Amar Ujala and ABP Live (refreshed every hour).
+  They are ordered by age and readers together, so a popular story moves up but does not stay first.
 - **For you**: personal recommendations, each with a reason ("Because you read ...")
 - **Profile** (the avatar at the top right opens a slide-out account panel, which on phones also holds the menu): optional photo and email, and an About me written in
   your own words that shapes For you
