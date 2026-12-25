@@ -1,0 +1,9 @@
+Hello {{ user }},
+
+{{ text }}
+
+{{ button }}: {{ link }}
+{% if expires %}
+The link works for {{ expires }}. If you did not ask for this, ignore this email.
+{% endif %}
+NewsSphere

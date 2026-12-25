@@ -6,12 +6,12 @@ colorTo: indigo
 sdk: docker
 app_port: 7860
 pinned: false
-short_description: News recommender with DistilBERT, English and Hindi
+short_description: News recommender with BERT models, English and Hindi
 ---
 
 # NewsSphere
 
-A personalized news recommender. A DistilBERT news model trained on the MIND dataset
+A personalized news recommender. A RoBERTa news model trained on the MIND dataset
 ranks articles, a diversity re-ranking keeps the list varied, and live news in English
 and Hindi is fetched every hour from Google News and publishers' feeds. Reports of
 one event are grouped into stories, and a news assistant answers questions with sources.

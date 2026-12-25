@@ -12,7 +12,9 @@ import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional
+from torch.utils.checkpoint import checkpoint
 
+from .article_text import with_summary
 from .data import sample_batches
 from .metrics import impression_metrics
 from .model import (
@@ -24,30 +26,58 @@ from .model import (
 )
 
 
+# For headlines. A model that also reads summaries saves its own length.
 TEXT_TOKENS = 32
+# In training, tokens per batch whose intermediate results stay in memory.
+# Those of further articles are computed again when needed, which is slower
+# but keeps the largest batches within the 15 GB of a T4 GPU.
+KEEP_TOKENS = 44_000
 
 
-def article_texts(news):
+def article_texts(news, summaries=False):
     return [
-        f"{row.cat}, {row.sub_cat}: {row.title}"
+        f"{row.cat}, {row.sub_cat}: "
+        + (with_summary(row.title, row.abstract) if summaries else row.title)
         for row in news.itertuples()
     ]
 
 
-def tokenize(tokenizer, texts):
+def tokenize(tokenizer, texts, length=TEXT_TOKENS):
     """
-    Returns (token numbers, mask), both of shape (articles, TEXT_TOKENS).
+    Returns (token numbers, mask), both of shape (articles, length).
     """
 
     encoded = tokenizer(
         texts,
         padding="max_length",
         truncation=True,
-        max_length=TEXT_TOKENS,
+        max_length=length,
         return_tensors="pt"
     )
 
     return encoded["input_ids"], encoded["attention_mask"].bool()
+
+
+def train_top_layers(language_model, count):
+    """
+    Keep everything below the last `count` layers as it was pretrained.
+    That saves most of the memory and time a larger model would need.
+    """
+
+    stack = getattr(language_model, "encoder", None)
+
+    if stack is None:
+        stack = language_model.transformer  # DistilBERT
+
+    if not 0 < count <= len(stack.layer):
+        raise ValueError(f"The model has {len(stack.layer)} layers")
+
+    for parameter in language_model.parameters():
+        parameter.requires_grad = False
+
+    for layer in stack.layer[-count:]:
+        for parameter in layer.parameters():
+            parameter.requires_grad = True
 
 
 class PretrainedRecommender(UserModel):
@@ -58,29 +88,39 @@ class PretrainedRecommender(UserModel):
         self.pool = AttentionPool(hidden)
         self.project = nn.Linear(hidden, size)
 
-    def encode_news(self, tokens, mask, batch_size=512):
+    def _encode_part(self, tokens, mask):
+        """Only the language model runs in half precision."""
+
+        with torch.autocast("cuda", torch.float16, enabled=tokens.is_cuda):
+            hidden = self.language_model(
+                input_ids=tokens, attention_mask=mask.long()
+            ).last_hidden_state
+
+        return self.project(self.pool(hidden.float(), mask))
+
+    def encode_news(self, tokens, mask, batch_size=512, keep_tokens=None):
         """
-        Titles of similar length are encoded together. Only the language
-        model runs in half precision.
+        Titles of similar length are encoded together.
+
+        Args:
+            keep_tokens (int): See KEEP_TOKENS. None keeps everything.
         """
 
         lengths = mask.sum(dim=1)
         order = lengths.argsort()
-        parts = []
+        parts, kept = [], 0
 
         for rows in order.split(batch_size):
             longest = int(lengths[rows].max())
-            part_mask = mask[rows][:, :longest]
+            part = tokens[rows][:, :longest], mask[rows][:, :longest]
+            kept += len(rows) * longest
 
-            with torch.autocast(
-                "cuda", torch.float16, enabled=tokens.is_cuda
-            ):
-                hidden = self.language_model(
-                    input_ids=tokens[rows][:, :longest],
-                    attention_mask=part_mask.long()
-                ).last_hidden_state
-
-            parts.append(self.project(self.pool(hidden.float(), part_mask)))
+            if keep_tokens is None or kept <= keep_tokens:
+                parts.append(self._encode_part(*part))
+            else:
+                parts.append(
+                    checkpoint(self._encode_part, *part, use_reentrant=False)
+                )
 
         return torch.cat(parts)[order.argsort()]
 
@@ -122,6 +162,71 @@ def save(path, state):
     os.replace(path + ".tmp", path)
 
 
+def articles_of_batch(fit, users, candidates, history):
+    """
+    Returns (unique articles, where each one is used, histories, history
+    mask, which history belongs to each row). Each article of a batch is
+    encoded only once.
+    """
+
+    readers, reader = np.unique(users, return_inverse=True)
+    rows, read_mask = pad_histories(
+        [fit.histories[user] for user in readers], history
+    )
+    unique, where = torch.cat([
+        rows.flatten(), torch.from_numpy(candidates).long().flatten()
+    ]).unique(return_inverse=True)
+
+    return unique, where, rows, read_mask, torch.from_numpy(reader)
+
+
+def batch_loss(model, fit, users, candidates, tokens, mask, history):
+    device = next(model.parameters()).device
+    unique, where, rows, read_mask, reader = articles_of_batch(
+        fit, users, candidates, history
+    )
+    encoded = model.encode_news(
+        tokens[unique].to(device), mask[unique].to(device),
+        batch_size=128, keep_tokens=KEEP_TOKENS
+    )[where.to(device)]
+
+    read = encoded[:rows.numel()].view(*rows.shape, -1)
+    shown = encoded[rows.numel():].view(*candidates.shape, -1)
+    user_vectors = model.encode_users(
+        read, read_mask.to(device)
+    )[reader.to(device)]
+
+    return functional.cross_entropy(
+        torch.einsum("bd,bcd->bc", user_vectors, shown),
+        torch.zeros(len(users), dtype=torch.long, device=device)
+    )
+
+
+def training_batches(fit, epoch, batch_size, n_negatives=4, seed=0):
+    return sample_batches(
+        fit, batch_size, n_negatives, np.random.default_rng([seed, epoch])
+    )
+
+
+def largest_batch(fit, mask, epochs, batch_size, history):
+    """
+    The batch with the most tokens that train() will use, to find out
+    beforehand whether the GPU has enough memory for it.
+    """
+
+    lengths = mask.sum(dim=1)
+
+    return max(
+        (
+            batch for epoch in range(1, epochs + 1)
+            for batch in training_batches(fit, epoch, batch_size)
+        ),
+        key=lambda batch: int(
+            lengths[articles_of_batch(fit, *batch, history)[0]].sum()
+        )
+    )
+
+
 def train(
     model,
     fit,
@@ -156,8 +261,10 @@ def train(
     device = next(model.parameters()).device
     stop_after = stop_after or epochs
 
-    language = list(model.language_model.parameters())
-    known = {id(parameter) for parameter in language}
+    known = {id(parameter) for parameter in model.language_model.parameters()}
+    language = [
+        p for p in model.language_model.parameters() if p.requires_grad
+    ]
     optimizer = torch.optim.AdamW([
         {"params": language, "lr": language_rate},
         {
@@ -169,12 +276,7 @@ def train(
     ], weight_decay=0.01)
 
     def batches(epoch):
-        return sample_batches(
-            fit,
-            batch_size,
-            n_negatives,
-            np.random.default_rng([seed, epoch])
-        )
+        return training_batches(fit, epoch, batch_size, n_negatives, seed)
 
     steps = sum(1 for _ in batches(1))
     total = steps * epochs
@@ -225,30 +327,8 @@ def train(
         for users, candidates in itertools.islice(
             batches(epoch), step, None
         ):
-            readers, reader = np.unique(users, return_inverse=True)
-            rows, read_mask = pad_histories(
-                [fit.histories[user] for user in readers], history
-            )
-
-            # Encode each article in the batch only once.
-            together = torch.cat([
-                rows.flatten(), torch.from_numpy(candidates).long().flatten()
-            ])
-            unique, where = together.unique(return_inverse=True)
-            where = where.to(device)
-            encoded = model.encode_news(
-                tokens[unique].to(device), mask[unique].to(device)
-            )[where]
-
-            read = encoded[:rows.numel()].view(*rows.shape, -1)
-            shown = encoded[rows.numel():].view(*candidates.shape, -1)
-            user_vectors = model.encode_users(
-                read, read_mask.to(device)
-            )[torch.from_numpy(reader).to(device)]
-
-            loss = functional.cross_entropy(
-                torch.einsum("bd,bcd->bc", user_vectors, shown),
-                torch.zeros(len(users), dtype=torch.long, device=device)
+            loss = batch_loss(
+                model, fit, users, candidates, tokens, mask, history
             )
 
             optimizer.zero_grad()
@@ -275,10 +355,12 @@ def train(
             if step % save_every == 0:
                 save_checkpoint()
 
+        trained = time.time() - started
         result = {"epoch": epoch}
 
         if losses:
             result["loss"] = torch.stack(losses).mean().item()
+            result["seconds_per_step"] = trained / len(losses)
 
         if validation is not None:
             metrics = impression_metrics(
@@ -310,7 +392,8 @@ def train(
     return best_epoch or stop_after, log
 
 
-def export(path, model, tokens, mask, history, language_model_name):
+def export(path, model, tokens, mask, history, language_model_name,
+           summaries=False):
     """
     Save everything the project needs: the weights for encoding new
     articles, and the vectors of all MIND articles.
@@ -324,5 +407,55 @@ def export(path, model, tokens, mask, history, language_model_name):
         },
         "article_vectors": encode_articles(model, tokens, mask).half(),
         "language_model": language_model_name,
-        "history": history
+        "history": history,
+        "summaries": summaries,
+        "text_tokens": tokens.shape[1]
     })
+
+
+def export_site(folder, path, vectors_path, tokenizer, news_ids, scores):
+    """
+    The files that mind/install_gpu_results.py puts in place.
+
+    Args:
+        folder: Where to write them.
+        path: A file written by export().
+        scores: The model's score of every candidate of the test day.
+    """
+
+    from transformers import AutoConfig
+
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    vectors = state.pop("article_vectors").numpy()
+    language_model = os.path.join(folder, "language_model")
+    os.makedirs(language_model, exist_ok=True)
+
+    save(os.path.join(folder, "pretrained.pt"), state)
+    AutoConfig.from_pretrained(state["language_model"]).save_pretrained(language_model)
+    tokenizer.save_pretrained(language_model)
+    np.savez(
+        vectors_path,
+        news_ids=np.asarray(news_ids, dtype=str),
+        vectors=vectors,
+        test_scores=np.asarray(scores, dtype=np.float32)
+    )
+
+
+def load_site(folder):
+    """
+    The model as the site loads it. Returns (model, tokenizer, settings).
+    """
+
+    from transformers import AutoConfig, AutoModel, AutoTokenizer
+
+    state = torch.load(
+        os.path.join(folder, "pretrained.pt"), map_location="cpu", weights_only=True
+    )
+    language_model = os.path.join(folder, "language_model")
+    model = PretrainedRecommender(
+        AutoModel.from_config(AutoConfig.from_pretrained(language_model))
+    )
+    model.load_state_dict({k: v.float() for k, v in state["weights"].items()})
+    model.eval()
+
+    return model, AutoTokenizer.from_pretrained(language_model), state

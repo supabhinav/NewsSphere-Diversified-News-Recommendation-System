@@ -63,6 +63,17 @@ def offline_results():
     cold = (_read("cold_start") or {}).get("methods", {})
 
     pretrained = _read("pretrained") or {}
+    # Written by mind/install_gpu_results.py when a newer model replaces
+    # the one in pretrained.json.
+    newer = _read("gpu_run")
+    # Written by mind/pair_models.py when the site averages two models.
+    pair = _read("pair")
+    single = newer["settings"]["language_model"] if newer else pretrained.get("language_model")
+
+    if pair and pair["names"][0] != single:
+        pair = None  # Made with a model that has been replaced since.
+
+    used = "(GPU)" if pair else "(GPU, used by the site)"
     extra = [
         {
             "name": label.format(pretrained.get("language_model")),
@@ -71,11 +82,34 @@ def offline_results():
             "ndcg": pretrained[key]["ndcg@10"]["mean"],
         }
         for key, label in (
-            ("pretrained", "Neural, {} (GPU, used by the site)"),
+            ("pretrained", "Neural, {} " + ("(GPU)" if newer else used)),
             ("pretrained_ranker", "Neural, {} + LightGBM ranker"),
         )
         if key in pretrained
     ]
+
+    if newer:
+        extra.append({
+            "name": f"Neural, {single} {used}",
+            "auc": newer["test"]["auc"]["mean"],
+            "auc_margin": newer["test"]["auc"]["margin"],
+            "ndcg": newer["test"]["ndcg@10"]["mean"],
+        })
+
+    if pair:
+        together = pair["variants"]["model"]
+        extra += [
+            {
+                "name": name,
+                "auc": entry["auc"]["mean"],
+                "auc_margin": entry["auc"]["margin"],
+                "ndcg": entry["ndcg@10"]["mean"],
+            }
+            for name, entry in (
+                (f"Neural, {pair['names'][1]} (GPU)", pair["models"][1]),
+                ("Neural, both averaged (GPU, used by the site)", together),
+            )
+        ]
 
     return {
         "impressions": test.get("impressions"),

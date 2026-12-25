@@ -64,7 +64,18 @@ jobs:
 
       - name: Build the website image
         run: |
-          # Only the code is needed to check that the image builds.
+          # The code without the large data and model files.
           mkdir -p build/space
           cp deploy/Dockerfile deploy/requirements.txt build/space/
+          cp -r backend frontend mind build/space/
           docker build -t newssphere build/space
+
+      - name: Start it and open two pages
+        run: |
+          # Warming up needs the data files, so it is turned off.
+          docker run -d --name site -p 7860:7860 -e NEWSSPHERE_WARM_UP= newssphere
+          for page in healthz login; do
+            curl --fail --silent --show-error --output /dev/null \
+              --retry 20 --retry-delay 3 --retry-all-errors http://127.0.0.1:7860/$page \
+              || { docker logs site; exit 1; }
+          done

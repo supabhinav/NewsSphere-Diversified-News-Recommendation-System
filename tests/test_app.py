@@ -87,6 +87,7 @@ def client(tmp_path, monkeypatch):
         (neural, "MODEL_PATH", "model.pt"),
         (neural, "VECTORS_PATH", "vectors.npz"),
         (neural, "PRETRAINED_PATH", "pretrained.pt"),
+        (neural, "SECOND_MODEL_DIR", "second"),
         (user_store, "USERS_PATH", "users.json"),
         (user_store, "CLICKS_PATH", "clicks.db"),
     ]:
@@ -129,14 +130,14 @@ def post(client, url, **data):
     return client.post(url, data={"csrf_token": csrf(client), **data})
 
 
-def sign_up(client, username, password="secret", topics=()):
+def sign_up(client, username, password="secret-pw", topics=()):
     return post(
         client, "/signup", username=username, password=password,
         confirm_password=password, topics=list(topics)
     )
 
 
-def log_in(client, username, password="secret"):
+def log_in(client, username, password="secret-pw"):
     return post(client, "/login", username=username, password=password)
 
 
@@ -149,7 +150,7 @@ def test_signup_login_and_hashing(client):
     assert log_in(client, "asha", "wrong").location == "/login"
     assert log_in(client, "asha").location == "/"
 
-    assert user_store.load_users()["asha"].startswith("pbkdf2:")
+    assert user_store.load_users()["asha"].startswith(user_store.HASH_PREFIXES)
 
 
 def test_old_plain_text_password_is_upgraded(client):
@@ -824,8 +825,8 @@ def test_bad_photos_are_refused(client):
 
 def test_signup_can_include_about_me(client):
     post(
-        client, "/signup", username="ravi", password="secret",
-        confirm_password="secret", about="Space missions"
+        client, "/signup", username="ravi", password="secret-pw",
+        confirm_password="secret-pw", about="Space missions"
     )
     assert user_store.get_about("ravi") == "Space missions"
 
@@ -999,7 +1000,7 @@ def test_pretrained_model_is_preferred(client, tmp_path, monkeypatch):
 def test_every_page_shows_the_author(client):
     assert "Made by <strong>Abhinav Jha</strong>" in client.get("/login").get_data(as_text=True)
     sign_up(client, "credit_reader")
-    post(client, "/login", username="credit_reader", password="secret")
+    post(client, "/login", username="credit_reader", password="secret-pw")
     assert "Made by <strong>Abhinav Jha</strong>" in client.get("/").get_data(as_text=True)
 
 

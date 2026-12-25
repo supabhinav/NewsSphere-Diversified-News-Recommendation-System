@@ -110,6 +110,12 @@ class HistoricalData:
             zip(self.news["News_ID"], self.news["Category"])
         )
 
+        # MIND's subcategories, which the model and the blend know.
+        self.subcategories = (
+            dict(zip(self.news["News_ID"], self.news["SubCategory"]))
+            if "SubCategory" in self.news else {}
+        )
+
         # The embeddings cover more articles than news_data.csv. Only
         # articles that can be displayed may be recommended.
         displayable = [
@@ -259,7 +265,7 @@ def warm_up(live):
     if model is not None and not live.articles.empty:
         model.prepare_live(live.articles.to_dict(orient="records"))
 
-    grouped = stories.current(live, model.article_vector if model else None)
+    grouped = stories.current(live, model.story_vector if model else None)
     news_search.index_for(grouped)
 
 
@@ -283,7 +289,7 @@ def current_stories():
 
     model = neural.recommender()
     return stories.current(
-        current_live_news(), model.article_vector if model else None
+        current_live_news(), model.story_vector if model else None
     )
 
 

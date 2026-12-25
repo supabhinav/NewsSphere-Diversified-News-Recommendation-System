@@ -126,7 +126,7 @@ def flatten(groups):
 
 def model_vectors(titles, categories):
     """
-    The app's article vectors (DistilBERT, or the word model).
+    The app's article vectors (the language model's, or the word model's).
     """
 
     from backend import neural
@@ -137,7 +137,7 @@ def model_vectors(titles, categories):
         return None, "none"
 
     vectors = np.stack([
-        recommender.article_vector(None, {"Title": title, "Category": category})
+        recommender.story_vector(None, {"Title": title, "Category": category})
         for title, category in zip(titles, categories)
     ])
     return vectors, recommender.name
@@ -214,7 +214,8 @@ def evaluate():
     test_text = stories.text_similarity(titles)
     test_model = stories.vector_similarity(vectors) if vectors is not None else None
     methods = {"Words (TF-IDF)": 1.0, f"Article vectors ({model})": 0.0,
-               "Both (chosen)": weight}
+               "Both (chosen)": weight,
+               "Both (used by the site)": stories.TEXT_WEIGHT}
     report = {"model": model, "weight": weight, "threshold": threshold,
               "groups": {k: len(v) for k, v in splits.items()},
               "headlines": {k: len(v[0]) for k, v in prepared.items()},
@@ -232,7 +233,7 @@ def evaluate():
             return method_weight * text_part + (1 - method_weight) * model_part
 
         validation_similar = mix(text, model_similar)
-        method_threshold = max(
+        method_threshold = stories.THRESHOLD if label == "Both (used by the site)" else max(
             THRESHOLDS,
             key=lambda t: clustering_scores(validation_similar, prepared["validation"][1], t)["f1"]
         )
@@ -265,8 +266,9 @@ def evaluate():
 
     lines += [
         "",
-        f"Chosen: text weight {weight}, threshold {threshold} "
-        "(TEXT_WEIGHT and THRESHOLD in backend/stories.py).",
+        f"Chosen: text weight {weight}, threshold {threshold}. Used by the site: "
+        f"{stories.TEXT_WEIGHT} and {stories.THRESHOLD} (TEXT_WEIGHT and THRESHOLD in "
+        "backend/stories.py); see there if they differ.",
         "Precision, recall and F1 are over pairs of headlines: is a pair put in "
         "the same story exactly when Google News put it in the same group?",
     ]

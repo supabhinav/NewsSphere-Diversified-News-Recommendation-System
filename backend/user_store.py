@@ -114,26 +114,43 @@ def authenticate(username, password):
     text by older versions are replaced with a hash on login.
     """
 
+    # Checking a hash is slow on purpose, so it is done outside the lock:
+    # every request reads an account (password_hash) and would wait.
+    stored = password_hash(username)
+
+    if stored is None:
+        return False
+
+    if stored.startswith(HASH_PREFIXES):
+        return check_password_hash(stored, password)
+
+    if not hmac.compare_digest(
+        stored.encode("utf-8"),
+        password.encode("utf-8")
+    ):
+        return False
+
+    set_password(username, password)
+
+    return True
+
+
+def password_hash(username):
+    """The stored hash, or None if there is no such account."""
+
     with _users_lock:
         stored = _stored_hash(username)
 
-        if stored is None:
-            return False
+    return None if stored is None else str(stored)
 
-        stored = str(stored)
 
-        if stored.startswith(HASH_PREFIXES):
-            return check_password_hash(stored, password)
+def set_password(username, password):
+    """Replace the password without checking the old one."""
 
-        if not hmac.compare_digest(
-            stored.encode("utf-8"),
-            password.encode("utf-8")
-        ):
-            return False
+    new_hash = generate_password_hash(password)
 
-        _set_hash(username, generate_password_hash(password))
-
-        return True
+    with _users_lock:
+        _set_hash(username, new_hash)
 
 
 def register(username, password):
@@ -153,11 +170,11 @@ def change_password(username, current, new):
     Replace the password, if `current` is right. Returns True if changed.
     """
 
-    # Checked first, outside the lock: authenticate() takes it too.
     if not authenticate(username, current):
         return False
-    with _users_lock:
-        _set_hash(username, generate_password_hash(new))
+
+    set_password(username, new)
+
     return True
 
 
@@ -429,6 +446,8 @@ def _connect_emails(connection):
         )
         """
     )
+    # When the reader proved the address is theirs; NULL if they have not.
+    connection.add_column("emails", "verified_at", "DOUBLE PRECISION")
 
 
 def clean_email(text):
@@ -451,6 +470,10 @@ def clean_email(text):
 
 
 def set_email(user_id, text, now=None):
+    """
+    Save the address. A new address is unverified until verify_email.
+    """
+
     email = clean_email(text)
 
     with closing(_connect()) as connection, connection:
@@ -463,9 +486,53 @@ def set_email(user_id, text, now=None):
         connection.execute(
             "INSERT INTO emails (user_id, email, updated_at) VALUES (?, ?, ?) "
             "ON CONFLICT (user_id) DO UPDATE SET "
+            "verified_at = CASE WHEN emails.email = excluded.email "
+            "THEN emails.verified_at ELSE NULL END, "
             "email = excluded.email, updated_at = excluded.updated_at",
             (user_id, email, now or time.time())
         )
+
+
+def verify_email(user_id, email, now=None):
+    """
+    The reader opened the link sent to `email`. Returns False if that is
+    no longer their address.
+    """
+
+    with closing(_connect()) as connection, connection:
+        _connect_emails(connection)
+        return connection.execute(
+            "UPDATE emails SET verified_at = ? WHERE user_id = ? AND email = ?",
+            (now or time.time(), user_id, email)
+        ).rowcount > 0
+
+
+def verified_email(user_id):
+    """The address emails may be sent to, or ""."""
+
+    with closing(_connect()) as connection:
+        _connect_emails(connection)
+        row = connection.execute(
+            "SELECT email FROM emails "
+            "WHERE user_id = ? AND verified_at IS NOT NULL", (user_id,)
+        ).fetchone()
+
+    return row[0] if row else ""
+
+
+def accounts_with_email(email):
+    """
+    [(user_id, saved address)] of the accounts that verified this address.
+    Emails go to the saved address, never to the one typed in a form.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_emails(connection)
+        return [tuple(row) for row in connection.execute(
+            "SELECT user_id, email FROM emails "
+            "WHERE LOWER(email) = ? AND verified_at IS NOT NULL ORDER BY user_id",
+            (str(email or "").strip().lower(),)
+        ).fetchall()]
 
 
 def get_email(user_id):
@@ -600,6 +667,10 @@ def _connect_impressions(connection):
         "CREATE INDEX IF NOT EXISTS impressions_by_news "
         "ON impressions (news_id)"
     )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS impressions_by_time "
+        "ON impressions (shown_at)"
+    )
 
 
 def log_impressions(user_id, shown, now=None):
@@ -672,6 +743,46 @@ def article_outcomes(news_ids):
                 where=f"WHERE i.news_id IN ({marks})",
                 params=news_ids
             )
+        }
+
+
+def recent_clicks(since):
+    """
+    news_id -> (readers who clicked, readers expected to) for articles
+    shown since then, for the blend. Expected: each reader's clicks spread
+    evenly over the articles they were shown, so an article is not
+    rewarded for being shown to people who click a lot.
+    """
+
+    with closing(_connect()) as connection:
+        _connect_impressions(connection)
+
+        return {
+            news_id: (int(clicked), float(expected))
+            for news_id, clicked, expected in connection.execute(
+                f"""
+                WITH pairs AS (
+                    SELECT s.user_id, s.news_id,
+                           CASE WHEN EXISTS (
+                               SELECT 1 FROM clicks c
+                               WHERE c.user_id = s.user_id
+                                 AND c.news_id = s.news_id
+                                 AND c.clicked_at >= s.first_shown
+                           ) THEN 1.0 ELSE 0.0 END AS clicked
+                    FROM ({_SHOWN.format(
+                        group="1", where="WHERE i.shown_at >= ?", extra=""
+                    )}) s
+                ),
+                readers AS (
+                    SELECT user_id, AVG(clicked) AS rate
+                    FROM pairs GROUP BY user_id
+                )
+                SELECT p.news_id, SUM(p.clicked), SUM(r.rate)
+                FROM pairs p JOIN readers r ON r.user_id = p.user_id
+                GROUP BY p.news_id
+                """,
+                (since,)
+            ).fetchall()
         }
 
 

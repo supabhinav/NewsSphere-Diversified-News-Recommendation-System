@@ -1,0 +1,24 @@
+{% macro item(title, link, text="", note="") %}
+<div style="margin:0 0 20px">
+    <a href="{{ link }}" style="color:#0b5f6b;font-size:17px;font-weight:bold;text-decoration:none">{{ title }}</a>
+    {% if text %}<p style="margin:4px 0 0">{{ text|truncate(240) }}</p>{% endif %}
+    {% if note %}<p style="margin:4px 0 0;color:#5b6870;font-size:14px">{{ note }}</p>{% endif %}
+</div>
+{% endmacro %}
+{% macro section(title) %}<h2 style="margin:28px 0 14px;font-size:19px">{{ title }}</h2>{% endmacro %}
+<!DOCTYPE html>
+<html lang="en">
+<body style="margin:0;padding:24px;background:#f4f6f7;color:#1b2429;font:16px/1.5 Arial,sans-serif">
+<div style="max-width:600px;margin:0 auto;padding:28px;background:#ffffff;border-radius:8px">
+    <p style="margin:0 0 20px;color:#0b5f6b;font-weight:bold">NewsSphere</p>
+    <h1 style="margin:0;font-size:24px">Your daily digest</h1>
+    {% if digest.followed %}{{ section("Stories you follow") }}
+    {% for story, new in digest.followed %}{{ item(story.title, url_for('story_page', story_id=story.id, _external=True), note=(new ~ " new reports") if new else "") }}{% endfor %}{% endif %}
+    {% if digest.top %}{{ section("Top stories for you") }}
+    {% for entry in digest.top %}{{ item(entry.story.title if entry.story and entry.story.size > 1 else entry.article|headline, url_for('news_detail', news_id=entry.article.News_ID, _external=True), entry.summary, entry.article.Reason) }}{% endfor %}{% endif %}
+    {% if digest.big %}{{ section("Biggest stories today") }}
+    {% for story in digest.big %}{{ item(story.title, url_for('story_page', story_id=story.id, _external=True), story.summary, story.publishers|length ~ " publishers") }}{% endfor %}{% endif %}
+    <p style="margin:32px 0 0;padding-top:16px;border-top:1px solid #dde3e6;color:#5b6870;font-size:14px">Sent to the NewsSphere account {{ user }} because you turned on the daily digest. <a href="{{ unsubscribe }}" style="color:#5b6870">Unsubscribe</a></p>
+</div>
+</body>
+</html>

@@ -1,7 +1,7 @@
 {
-  "model": "neural (distilbert-base-uncased)",
-  "weight": 0.8,
-  "threshold": 0.25,
+  "model": "neural (roberta-base)",
+  "weight": 0.7,
+  "threshold": 0.3,
   "groups": {
     "validation": 536,
     "test": 580
@@ -12,7 +12,7 @@
   },
   "methods": {
     "Words (TF-IDF)": {
-      "average_precision": 0.4412187753344995,
+      "average_precision": 0.4412187259817607,
       "threshold": 0.15,
       "precision": 0.59534127843987,
       "recall": 0.6016423357664233,
@@ -20,23 +20,32 @@
       "ari": 0.5979123746470502,
       "stories": 870
     },
-    "Article vectors (neural (distilbert-base-uncased))": {
-      "average_precision": 0.2184975867581484,
+    "Article vectors (neural (roberta-base))": {
+      "average_precision": 0.2612516246774563,
       "threshold": 0.7,
-      "precision": 0.13872698677028403,
-      "recall": 0.5472627737226278,
-      "f1": 0.2213447486899402,
-      "ari": 0.21961090683505796,
-      "stories": 653
+      "precision": 0.19693582325092057,
+      "recall": 0.5465328467153284,
+      "f1": 0.28953982985305493,
+      "ari": 0.28808234726306275,
+      "stories": 729
     },
     "Both (chosen)": {
-      "average_precision": 0.4960057137281893,
+      "average_precision": 0.5036169076799547,
+      "threshold": 0.3,
+      "precision": 0.602221100454316,
+      "recall": 0.6531021897810219,
+      "f1": 0.6266304823601506,
+      "ari": 0.6260887133669277,
+      "stories": 853
+    },
+    "Both (used by the site)": {
+      "average_precision": 0.5053927238721986,
       "threshold": 0.25,
-      "precision": 0.5978936464088398,
-      "recall": 0.631934306569343,
-      "f1": 0.6144428672817601,
-      "ari": 0.613890334226987,
-      "stories": 861
+      "precision": 0.6219555241793152,
+      "recall": 0.6430656934306569,
+      "f1": 0.632334469764938,
+      "ari": 0.6318132201590574,
+      "stories": 868
     }
   }
 }

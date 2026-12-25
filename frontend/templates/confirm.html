@@ -1,0 +1,16 @@
+{% extends "_auth.html" %}
+
+{% block title %}{{ title }} | NewsSphere{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+
+{% block form %}
+<p>{{ text }}</p>
+{% if button %}
+<form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="button" type="submit">{{ button }}</button>
+</form>
+{% else %}
+<p class="auth-switch"><a href="{{ url_for('home') }}">Go to NewsSphere</a></p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,18 @@
+Hello {{ user }}, here is your NewsSphere digest.
+{% if digest.followed %}
+STORIES YOU FOLLOW
+{% for story, new in digest.followed %}
+- {{ story.title }}{% if new %} ({{ new }} new){% endif %}
+  {{ url_for('story_page', story_id=story.id, _external=True) }}
+{% endfor %}{% endif %}{% if digest.top %}
+TOP STORIES FOR YOU
+{% for item in digest.top %}
+- {{ item.story.title if item.story and item.story.size > 1 else item.article|headline }}
+  {{ url_for('news_detail', news_id=item.article.News_ID, _external=True) }}
+{% endfor %}{% endif %}{% if digest.big %}
+BIGGEST STORIES TODAY
+{% for story in digest.big %}
+- {{ story.title }}
+  {{ url_for('story_page', story_id=story.id, _external=True) }}
+{% endfor %}{% endif %}
+Unsubscribe: {{ unsubscribe }}

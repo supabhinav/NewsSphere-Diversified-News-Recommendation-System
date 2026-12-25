@@ -5,6 +5,7 @@ hybrid, live articles, other languages, exploration and explanations.
 
 import os
 import re
+import time
 from email.utils import parsedate_to_datetime
 
 import numpy as np
@@ -12,6 +13,7 @@ import numpy as np
 from . import (
     exploration, language, multilingual, neural, user_store,
 )
+from .blend import Reader
 from .display import headline
 from .hybrid import hybrid_recommendations
 from .catalogue import (
@@ -282,6 +284,40 @@ def english_rows(live):
     }
 
 
+# Clicks this recent count as "popular now". They are read again at most
+# once a minute, as every reader's page needs the same numbers.
+RECENT_CLICKS = 24 * 3600
+RECENT_CLICKS_KEPT = 60
+_recent_clicks = (float("-inf"), {})
+
+
+def recent_clicks():
+    global _recent_clicks
+    read_at, clicks = _recent_clicks
+
+    if time.monotonic() - read_at > RECENT_CLICKS_KEPT:
+        clicks = user_store.recent_clicks(time.time() - RECENT_CLICKS)
+        _recent_clicks = (time.monotonic(), clicks)
+
+    return clicks
+
+
+def subcategory_of(news_id, article=None):
+    """
+    MIND's subcategory: the article's own, or for a live article the one
+    its category stands for.
+    """
+
+    known = historical_data().subcategories.get(news_id)
+
+    if known is not None:
+        return known
+
+    return neural.LIVE_CATEGORIES.get(
+        (article or {}).get("Category"), ("news", "newsus")
+    )[1]
+
+
 def neural_recommendations(model, user_id, live, top_k,
                            min_live=MIN_LIVE_ARTICLES, about=()):
     """
@@ -298,19 +334,22 @@ def neural_recommendations(model, user_id, live, top_k,
     articles, from_topics = reading_history(user_id)
 
     # The model reads English: Hindi reads are used by multilingual.py.
-    history = [
-        vector
-        for vector in (
-            model.article_vector(news_id, article)
-            for news_id, article in articles.items()
-            if article is None or in_languages(article, (language.ENGLISH,))
-        )
-        if vector is not None
-    ]
+    history, subcategories = [], []
+
+    for news_id, article in articles.items():
+        if article is None or in_languages(article, (language.ENGLISH,)):
+            vector = model.article_vector(news_id, article)
+
+            if vector is not None:
+                history.append(vector)
+                subcategories.append(subcategory_of(news_id, article))
+
     written = [vector for _, vector in about]
 
     if not history and not written:
         return []
+
+    share = 0.0
 
     if not written:
         user = model.user_vector(history)
@@ -323,15 +362,26 @@ def neural_recommendations(model, user_id, live, top_k,
             + share * model.user_vector(written)
         )
     seen = set(articles)
+    reader = None
+
+    if model.blend is not None:
+        reader = Reader(
+            [] if from_topics else history,
+            [] if from_topics else subcategories,
+            subcategory_of,
+            recent_clicks(),
+            1 - share
+        )
 
     return add_live_articles(
         model.recommend(
-            user, seen, data.index, data.titles.get, top_k
+            user, seen, data.index, data.titles.get, top_k, reader
         ),
         # More than needed, as reports of one story count once.
         lambda excluded, count: one_per_story_ids(
             model.recommend_live(
-                user, seen | excluded, english_rows(live), live.index, 3 * count
+                user, seen | excluded, english_rows(live), live.index, 3 * count,
+                reader
             ),
             excluded
         )[:count],
