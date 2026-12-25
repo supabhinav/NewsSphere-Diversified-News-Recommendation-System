@@ -1,5 +1,7 @@
 # NewsSphere - Diversified News Recommendation System
 
+[![Tests](https://github.com/supabhinav/NewsSphere-Diversified-News-Recommendation-System/actions/workflows/tests.yml/badge.svg)](https://github.com/supabhinav/NewsSphere-Diversified-News-Recommendation-System/actions/workflows/tests.yml)
+
 **Live demo:** [supabhinav-newssphere.hf.space](https://supabhinav-newssphere.hf.space)
 (free Hugging Face Space, it can take a minute to wake up). The model demo at
 [/model](https://supabhinav-newssphere.hf.space/model/) works without an account.
