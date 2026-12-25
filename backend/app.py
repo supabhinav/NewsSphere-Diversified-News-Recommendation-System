@@ -147,10 +147,12 @@ if os.environ.get("SPACE_ID"):
     app.config.update(SESSION_COOKIE_SAMESITE="None", SESSION_COOKIE_SECURE=True)
 
 if os.environ.get("NEWSSPHERE_WARM_UP"):
-    # Load the data and the model before the first visitor needs them.
+    # Load the data and the model before the first visitor needs them, and
+    # fetch new news on time from then on.
     threading.Thread(
         target=lambda: (historical_data(), neural.recommender(),
-                        database.warm_up(live_news.load())),
+                        database.warm_up(live_news.load()),
+                        live_news.keep_fresh(database.current_live_news)),
         daemon=True
     ).start()
 
@@ -1323,7 +1325,7 @@ def metrics_page():
         "uptime_seconds": ("Seconds since start.", status["uptime_seconds"]),
         "model_loaded": ("1 when the recommender model is loaded.",
                          int(status["model"] != "not loaded yet")),
-        "live_news_age_seconds": ("Seconds since the live news was saved.",
+        "live_news_age_seconds": ("Seconds since the live news was fetched.",
                                   round(live_news.age_seconds())),
     })
 

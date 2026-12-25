@@ -79,10 +79,28 @@ def _modified(path):
 
 
 def age_seconds():
-    """Seconds since the live news was saved, or 0 if there is none."""
+    """
+    Seconds since the news was fetched, or 0 if there is none. The newest
+    article counts, not only the file: when a hosted site restarts, the
+    news it was deployed with is written again and looks just saved.
+    """
 
     modified = _modified(LIVE_NEWS_PATH)
-    return max(0.0, time.time() - modified / 1e9) if modified else 0.0
+
+    if not modified:
+        return 0.0
+
+    age = max(0.0, time.time() - modified / 1e9)  # _modified is in nanoseconds.
+    articles = load().articles
+
+    if articles.empty:
+        return age
+
+    dates = parse_dates(articles["Published_Date"])
+    now = pd.Timestamp.now(tz="UTC")
+    newest = dates[dates <= now].max()  # Some feeds are ahead of time.
+
+    return age if pd.isna(newest) else max(age, (now - newest).total_seconds())
 
 
 def load():
@@ -285,17 +303,15 @@ def on_new_live_news(hook):
 def first_refresh_due(now=None):
     """
     When the first refresh after a start is due: now, unless the saved
-    news is less than REFRESH_SECONDS old. Restarts do not refetch.
+    news is less than REFRESH_SECONDS old. Quick restarts do not refetch.
     """
 
     now = time.monotonic() if now is None else now
-    modified = _modified(LIVE_NEWS_PATH)
 
-    if not modified:
+    if not _modified(LIVE_NEWS_PATH):
         return now
 
-    age = max(0.0, time.time() - modified / 1e9)  # _modified is in nanoseconds.
-    return now + max(0.0, REFRESH_SECONDS - age)
+    return now + max(0.0, REFRESH_SECONDS - age_seconds())
 
 
 def refresh_in_background(*historical):
@@ -329,3 +345,18 @@ def refresh_in_background(*historical):
             _refresh_lock.release()
 
     threading.Thread(target=run, daemon=True).start()
+
+
+def keep_fresh(refresh_if_due, pause=60):
+    """
+    Refresh on time without waiting for a visitor, who would be shown the
+    old news. Runs until the process ends.
+    """
+
+    while True:
+        try:
+            refresh_if_due()
+        except Exception:
+            logger.exception("Checking the live news failed")
+
+        time.sleep(pause)

@@ -9,14 +9,23 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from backend import database, live_news, news_search, stories
 from tests.test_app import client, post, refresh  # noqa: F401
 from tests.test_stories import EVENT
 
 
+def news_published(monkeypatch, *hours_ago):
+    dates = [str(pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=h)) for h in hours_ago]
+    monkeypatch.setattr(live_news, "load", lambda: live_news.LiveNews(
+        articles=pd.DataFrame({"Published_Date": dates})
+    ))
+
+
 def test_restart_does_not_refetch_fresh_news(monkeypatch):
     now = 1000.0
+    news_published(monkeypatch, 30, 0.1)
     monkeypatch.setattr(live_news, "_modified", lambda path: int((time.time() - 600) * 1e9))
     assert abs(live_news.first_refresh_due(now) - (now + live_news.REFRESH_SECONDS - 600)) < 2
 
@@ -25,6 +34,40 @@ def test_restart_does_not_refetch_fresh_news(monkeypatch):
 
     monkeypatch.setattr(live_news, "_modified", lambda path: None)
     assert live_news.first_refresh_due(now) == now
+
+
+def test_old_news_in_a_new_file_is_refetched(monkeypatch):
+    # A hosted site restarted: the news it was deployed with, saved just now.
+    now = 1000.0
+    monkeypatch.setattr(live_news, "_modified", lambda path: int(time.time() * 1e9))
+    # One feed is ahead of time, which does not make the news fresh.
+    news_published(monkeypatch, 144, 150, -5)
+
+    assert live_news.first_refresh_due(now) == now
+    assert live_news.age_seconds() > 143 * 3600
+
+
+def test_news_is_kept_fresh_without_visitors(monkeypatch):
+    calls = []
+
+    def refresh_if_due():
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError("a failed check does not stop the next ones")
+
+    class Stop(Exception):
+        pass
+
+    def sleep(seconds):
+        if len(calls) == 3:
+            raise Stop
+
+    monkeypatch.setattr(live_news.time, "sleep", sleep)
+
+    with pytest.raises(Stop):
+        live_news.keep_fresh(refresh_if_due)
+
+    assert len(calls) == 3
 
 
 def test_new_news_is_prepared_before_it_is_shown(client, monkeypatch):
