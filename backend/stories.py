@@ -10,7 +10,8 @@ their words (TF-IDF) and in the recommender's article vectors, and were
 published close together. Articles are grouped by average-linkage
 clustering on that similarity. The weight and threshold were chosen on
 labelled Google News story clusters: see evaluation/stories.py and
-results/stories.md.
+results/stories.md. Hindi headlines are grouped on their own, by words
+alone, with their own threshold (evaluation/hindi.py, results/hindi.md).
 """
 
 import hashlib
@@ -28,9 +29,14 @@ from . import language
 from .display import headline
 
 
-# Chosen on the validation half of the labelled clusters.
+# Chosen on the validation half of the labelled clusters. With the RoBERTa
+# vectors 0.7 and 0.3 do equally well there (F1 0.622).
 TEXT_WEIGHT = 0.8
 THRESHOLD = 0.25
+# For words alone, in Hindi: their similarities are lower. The labelled
+# clusters prefer 0.125, but they have no articles that belong to no story.
+# Below 0.2, unrelated headlines of the live feed were grouped.
+HINDI_THRESHOLD = 0.2
 # Reports of one event further apart than this are separate stories.
 WINDOW_HOURS = 72
 
@@ -257,21 +263,25 @@ def build_stories(articles, vectors=None, now=None):
         for date in dates
     ])
 
-    similar = similarity(
-        titles, vectors,
-        english=[language.of_article(a) == language.ENGLISH for a in articles],
-    )
-    labels = group(similar, hours=hours)
-
+    languages = np.array([language.of_article(a) for a in articles])
+    similar = similarity(titles, vectors, english=languages == language.ENGLISH)
     stories = []
 
-    for label in np.unique(labels):
-        members = np.flatnonzero(labels == label)
-        stories.append(make_story(
-            [dict(articles[i]) for i in members],
-            [dates[i] for i in members],
-            similar[np.ix_(members, members)],
-        ))
+    for code in np.unique(languages):
+        rows = np.flatnonzero(languages == code)
+        labels = group(
+            similar[np.ix_(rows, rows)],
+            HINDI_THRESHOLD if code == language.HINDI else THRESHOLD,
+            hours=hours[rows]
+        )
+
+        for label in np.unique(labels):
+            members = rows[labels == label]
+            stories.append(make_story(
+                [dict(articles[i]) for i in members],
+                [dates[i] for i in members],
+                similar[np.ix_(members, members)],
+            ))
 
     return sorted(
         stories,

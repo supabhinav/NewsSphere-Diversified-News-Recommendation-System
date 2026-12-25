@@ -26,6 +26,7 @@ from backend.neural import (
 )
 
 from .data import load_news
+from .pretrained import TEXT_TOKENS
 
 
 def main(source):
@@ -46,6 +47,8 @@ def main(source):
             "weights": state["weights"],
             "language_model": name,
             "history": state["history"],
+            "summaries": state.get("summaries", False),
+            "text_tokens": state.get("text_tokens", TEXT_TOKENS),
         },
         PRETRAINED_PATH,
     )

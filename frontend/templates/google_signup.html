@@ -1,0 +1,26 @@
+{% extends "_auth.html" %}
+
+{% block title %}Choose a username | NewsSphere{% endblock %}
+{% block heading %}Choose a username{% endblock %}
+
+{% block form %}
+<p class="note">{% if email %}You are signing in as {{ email }}. {% endif %}Already have an account here? <a href="{{ url_for('login') }}">Log in with its password</a>, then link Google on your profile.</p>
+<form method="POST" action="{{ url_for('google_signup') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+
+    <fieldset class="topics">
+        <legend>Topics you like <span>(optional, gives you stories from the start)</span></legend>
+        {% for topic in TOPICS %}
+        <label class="topic"><input type="checkbox" name="topics" value="{{ topic }}"> {{ topic|title }}</label>
+        {% endfor %}
+    </fieldset>
+
+    <label for="about">About me <span class="optional">(optional)</span></label>
+    <textarea id="about" name="about" class="about" rows="3" maxlength="{{ about_max }}"
+              placeholder="For example: I follow cricket, space missions and startup funding."></textarea>
+
+    <button class="button" type="submit">Create account</button>
+</form>
+{% endblock %}

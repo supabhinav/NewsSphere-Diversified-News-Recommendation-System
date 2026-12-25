@@ -117,7 +117,7 @@ with gr.Blocks(title="NewsSphere: try the models") as demo:
             story_output = gr.Markdown()
         with gr.Column():
             gr.Markdown(
-                "### What the same readers click\nThe DistilBERT model trained on MIND "
+                "### What the same readers click\nThe news model trained on MIND "
                 "clicks, which recommends articles on the site."
             )
             reader_output = gr.Markdown()

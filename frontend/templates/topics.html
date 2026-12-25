@@ -3,6 +3,7 @@
 {% block title %}Your profile | NewsSphere{% endblock %}
 
 {% block content %}
+{% from "_google.html" import google_button %}
 <section aria-labelledby="topics-heading">
     <div class="section-header">
         <h1 id="topics-heading">Your profile</h1>
@@ -41,7 +42,7 @@
             <label for="email">Email <span>(optional)</span></label>
             <input id="email" name="email" type="email" class="text-input" autocomplete="email"
                    maxlength="{{ email_max }}" value="{{ email }}" placeholder="you@example.com" aria-describedby="email-help">
-            <p id="email-help" class="note">Private: only you can see it, and NewsSphere does not send emails yet.</p>
+            <p id="email-help" class="note">Private: only you can see it. {% if mail_ready %}Used for password resets and the digest once you confirm it.{% else %}NewsSphere does not send emails yet.{% endif %}</p>
         </fieldset>
 
         <label class="about-label" for="about">About me <span>(optional)</span></label>
@@ -67,6 +68,65 @@
         <button class="button" type="submit">Save</button>
     </form>
 
+    {% if mail_ready %}
+    <section class="password-form" id="email-settings">
+        <h2>Email</h2>
+        {% if not email %}
+        <p class="note">Add your email address above and save, then confirm it here to reset your password by email and get a daily digest.</p>
+        {% elif not verified %}
+        <p>{{ email }} is not confirmed yet.</p>
+        {% if google.has_password %}
+        <form method="POST" action="{{ url_for('send_email_verification') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label for="verify_password">Current password</label>
+            <input class="text-input" id="verify_password" name="current_password" type="password" autocomplete="current-password" required>
+            <button class="button" type="submit">Send a confirmation link</button>
+        </form>
+        {% else %}
+        <p class="note">To confirm a different address you need a password. Put your Google address back above, continue with Google again, and set a password first.</p>
+        {% endif %}
+        {% else %}
+        <p>{{ email }} is confirmed.</p>
+        <form method="POST" action="{{ url_for('save_digest') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="timezone" id="digest-timezone" value="{{ digest_settings.timezone if digest_settings else 'UTC' }}">
+            <label class="topic"><input type="checkbox" name="daily" value="1" {% if digest_settings %}checked{% endif %}> Email me a daily digest</label>
+            <label for="digest-hour">Send it at <span id="digest-zone">({{ digest_settings.timezone if digest_settings else 'UTC' }} time)</span></label>
+            <select class="text-input" id="digest-hour" name="hour">
+                {% for hour in range(24) %}
+                <option value="{{ hour }}" {% if hour == (digest_settings.hour if digest_settings else 8) %}selected{% endif %}>{{ '%02d:00'|format(hour) }}</option>
+                {% endfor %}
+            </select>
+            <button class="button" type="submit">Save digest settings</button>
+        </form>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if google_ready %}
+    <section class="password-form" id="sign-in">
+        <h2>Google</h2>
+        {% if not google.linked %}
+        <p class="note">Link your Google account to log in without a password.</p>
+        <form method="POST" action="{{ url_for('google_start') }}" target="_top">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <label for="google_password">Current password</label>
+            <input class="text-input" id="google_password" name="current_password" type="password" autocomplete="current-password" required>
+            {{ google_button("Link Google") }}
+        </form>
+        {% elif google.has_password %}
+        <p>Your Google account is linked.</p>
+        <form method="POST" action="{{ url_for('google_unlink') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="button button-quiet" type="submit">Unlink Google</button>
+        </form>
+        {% else %}
+        <p class="note">You log in with Google. To be able to unlink it, set a password first.</p>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if google.has_password %}
     <form class="password-form" id="password" method="POST" action="{{ url_for('change_password') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <h2>Change password</h2>
@@ -78,9 +138,26 @@
         <input class="text-input" id="confirm_new_password" name="confirm_password" type="password" autocomplete="new-password" minlength="{{ password_min }}" required>
         <button class="button" type="submit">Change password</button>
     </form>
+    {% elif mail_ready and verified %}
+    <form class="password-form" id="password" method="POST" action="{{ url_for('email_password_link') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <h2>Set a password</h2>
+        <p class="note">Your account has no password yet. We can email you a link to choose one.</p>
+        <button class="button" type="submit">Email me the link</button>
+    </form>
+    {% endif %}
 </section>
 
 <script>
+// The digest hour is meant in the reader's own time zone.
+(function () {
+    const field = document.getElementById("digest-timezone");
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!field || !zone) return;
+    field.value = zone;
+    document.getElementById("digest-zone").textContent = "(" + zone + " time)";
+})();
+
 // The photo is saved as soon as it is chosen (without JavaScript it is
 // sent with the Save button instead), and every avatar on the page
 // updates at once.

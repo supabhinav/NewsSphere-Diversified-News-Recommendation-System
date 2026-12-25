@@ -173,3 +173,15 @@ def test_cards_show_photos(client, monkeypatch):
     # Data saver on: drawings only.
     page = client.get("/", headers={"Save-Data": "on"}).get_data(as_text=True)
     assert "img.example.com" not in page and 'class="art art-' in page
+
+
+def test_hindi_has_its_own_threshold():
+    rain = [
+        article("r1", "दिल्ली में भारी बारिश से सड़कें डूबीं", "Hindi A", 1),
+        article("r2", "बारिश के बीच दिल्ली हवाई अड्डे पर कई उड़ानें रद्द", "Hindi B", 2),
+    ]
+    articles = rain + HINDI[2:]
+    similar = stories.text_similarity([a["Title"] for a in articles])[0, 1]
+
+    assert stories.HINDI_THRESHOLD < similar < stories.THRESHOLD
+    assert sorted(s.size for s in stories.build_stories(articles)) == [1, 2]

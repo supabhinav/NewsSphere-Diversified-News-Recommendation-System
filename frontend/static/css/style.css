@@ -667,3 +667,11 @@ body:has(.panel[open]) { overflow: hidden; }
 .password-form label { display: block; font-weight: 600; margin: 16px 0 8px; }
 .password-form label span { font-weight: 400; color: var(--muted); }
 .password-form .button { margin-top: 20px; }
+
+/* Continue with Google, and "or" between the two ways to log in */
+.google-button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+.auth .google-button { margin-top: 0; padding: 11px 20px; font-size: 16px; cursor: pointer; }
+.auth-or { display: flex; align-items: center; gap: 12px; margin: 20px 0 0; color: var(--muted); }
+.auth-or::before, .auth-or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.auth .note a { color: var(--accent); }
+.password-form .topic { display: inline-flex; margin: 12px 0 0; font-weight: 400; }

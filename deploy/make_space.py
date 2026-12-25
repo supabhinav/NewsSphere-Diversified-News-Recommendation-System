@@ -23,11 +23,12 @@ FILES = {
     "deploy/SPACE_README.md": "README.md",
     "models/pretrained.pt": "models/pretrained.pt",
     "models/pretrained_vectors.npz": "models/pretrained_vectors.npz",
+    "models/blend.json": "models/blend.json",
     "models/language_model/config.json": "models/language_model/config.json",
     "models/language_model/tokenizer.json": "models/language_model/tokenizer.json",
     "models/language_model/tokenizer_config.json":
         "models/language_model/tokenizer_config.json",
-    # The smaller model, used if DistilBERT cannot be loaded.
+    # The smaller model, used if RoBERTa cannot be loaded.
     "models/news_model.pt": "models/news_model.pt",
     "models/article_vectors.npz": "models/article_vectors.npz",
     "data/news_data.csv": "data/news_data.csv",
@@ -49,8 +50,10 @@ FILES = {
 }
 # Copied when present: the multilingual model is downloaded separately
 # (python -m backend.multilingual --download). Without it, Hindi news is
-# recommended by topic.
-OPTIONAL_FOLDERS = ["models/multilingual"]
+# recommended by topic. The second model is made by mind/pair_models.py.
+OPTIONAL_FOLDERS = ["models/multilingual", "models/second"]
+# Written by mind/install_gpu_results.py and mind/pair_models.py.
+OPTIONAL_FILES = ["results/mind/gpu_run.json", "results/mind/pair.json"]
 FOLDERS = ["backend", "frontend", "mind"]
 
 # Large files that Hugging Face stores with Git LFS.
@@ -103,6 +106,10 @@ def main():
         os.makedirs(os.path.dirname(path), exist_ok=True)
         shutil.copy2(os.path.join(ROOT, source), path)
 
+    for source in OPTIONAL_FILES:
+        if os.path.exists(os.path.join(ROOT, source)):
+            shutil.copy2(os.path.join(ROOT, source), os.path.join(TARGET, source))
+
     for folder in FOLDERS:
         shutil.copytree(
             os.path.join(ROOT, folder),
@@ -114,7 +121,7 @@ def main():
         if os.path.isdir(os.path.join(ROOT, folder)):
             shutil.copytree(os.path.join(ROOT, folder), os.path.join(TARGET, folder))
         else:
-            print(f"Not included (not downloaded): {folder}")
+            print(f"Not included (not there): {folder}")
 
     if not docker:
         gradio_space()

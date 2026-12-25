@@ -32,12 +32,16 @@ from flask import (
 )
 
 from . import (
+    account_email,
     assistant,
     database,
+    digest_mail,
     display,
+    google_login,
     insights,
     language,
     live_news,
+    mailer,
     metrics,
     multilingual,
     neural,
@@ -150,6 +154,9 @@ if os.environ.get("NEWSSPHERE_WARM_UP"):
         daemon=True
     ).start()
 
+if os.environ.get("NEWSSPHERE_WARM_UP") or os.environ.get("NEWSSPHERE_DIGESTS") == "1":
+    digest_mail.start(app)
+
 display.register(app)
 app.jinja_env.globals["csrf_token"] = security.csrf_token
 app.jinja_env.globals["TOPICS"] = list(TOPICS)
@@ -160,6 +167,9 @@ logins = security.LoginLimiter()
 signups = security.LoginLimiter(
     attempts=int(os.environ.get("SIGNUPS_PER_HOUR", "5")), window=3600
 )
+# Emails asked for in an hour, per address typed, account and visitor, so
+# the site cannot be used to flood somebody's inbox.
+email_requests = security.LoginLimiter(attempts=5, window=3600)
 timings = insights.Timings()
 request_metrics = metrics.Metrics()
 
@@ -175,7 +185,36 @@ def before_request():
     # the browser so a reported problem can be found in the logs.
     incoming = request.headers.get("X-Request-ID", "")
     g.request_id = incoming if REQUEST_ID.fullmatch(incoming) else uuid.uuid4().hex[:16]
+    end_outdated_session()
     security.check_csrf()
+
+
+def end_outdated_session():
+    """
+    Log out sessions from before the password was last changed.
+    """
+
+    if "user_id" not in session or request.endpoint == "static":
+        return
+
+    stamp = account_email.password_stamp(session["user_id"])
+
+    if stamp is None or not hmac.compare_digest(session.get("stamp", ""), stamp):
+        session.clear()
+
+
+def start_session(user):
+    """
+    Log the reader in, and return to the page they first asked for.
+    """
+
+    target = session.get("next") or url_for("home")
+    session.clear()
+    session.permanent = True
+    session["user_id"] = session["username"] = str(user)
+    session["stamp"] = account_email.password_stamp(user)
+
+    return redirect(target)
 
 
 @app.after_request
@@ -202,10 +241,16 @@ def after_request(response):
     return response
 
 
+# Pages that emails link to: shown after logging in.
+RETURN_TO = {"news_detail", "story_page", "digest", "topics"}
+
+
 def login_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
         if "user_id" not in session:
+            if request.method == "GET" and request.endpoint in RETURN_TO:
+                session["next"] = url_for(request.endpoint, **request.view_args)
             return redirect(url_for("login"))
         return view(*args, **kwargs)
 
@@ -240,7 +285,11 @@ def recommendations_for(user_id):
 def home():
     try:
         trending_news = get_trending_news(
-            languages=database.reader_languages(session["user_id"])
+            languages=database.reader_languages(session["user_id"]),
+            opened=[
+                news_id for news_id, _, _
+                in user_store.get_clicks(session["user_id"])
+            ],
         )
     except Exception:
         logger.exception("Trending news failed")
@@ -638,6 +687,10 @@ def topics():
         chosen_languages=database.reader_languages(session["user_id"]),
         multilingual=multilingual.available(),
         password_min=user_store.PASSWORD_MIN_LENGTH,
+        verified=bool(user_store.verified_email(session["user_id"])),
+        mail_ready=mailer.configured(),
+        digest_settings=digest_mail.settings(session["user_id"]),
+        google=google_login.status(session["user_id"]),
     )
 
 
@@ -681,6 +734,8 @@ def change_password():
         return back
 
     logins.succeeded(*keys)
+    session["stamp"] = account_email.password_stamp(user)  # Stay logged in here.
+    account_email.send_password_changed(user)
     logger.info("Password changed: %s", user)
     flash("Your password has been changed.")
     return back
@@ -792,19 +847,17 @@ def login():
         return redirect(url_for("login"))
 
     logins.succeeded(*keys)
-    session.clear()
-    session.permanent = True
-    session["user_id"] = session["username"] = str(user)
     logger.info("User logged in: %s", user)
 
-    return redirect(url_for("home"))
+    return start_session(user)
 
 
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
     if request.method == "GET":
         return render_template(
-            "signup.html", about_max=user_store.ABOUT_MAX_LENGTH
+            "signup.html", about_max=user_store.ABOUT_MAX_LENGTH,
+            password_min=user_store.PASSWORD_MIN_LENGTH,
         )
 
     username = request.form.get("username", "").strip()
@@ -817,6 +870,8 @@ def signup():
     elif signups.blocked(address):
         request_metrics.count("signup_refused")
         flash("Too many accounts created from here. Please try again later.")
+    elif len(password) < user_store.PASSWORD_MIN_LENGTH:
+        flash(f"The password needs at least {user_store.PASSWORD_MIN_LENGTH} characters.")
     elif password != request.form.get("confirm_password", ""):
         flash("Passwords do not match.")
     else:
@@ -842,6 +897,340 @@ def logout():
     logger.info("User logged out: %s", session.get("user_id", "unknown"))
     session.clear()
     return redirect(url_for("login"))
+
+
+# ============================================================
+# CONTINUE WITH GOOGLE
+# ============================================================
+
+@app.context_processor
+def account_options():
+    return {"google_ready": google_login.configured(), "mail_ready": mailer.configured()}
+
+
+def google_redirect_uri():
+    return account_email.public_url() + url_for("google_callback")
+
+
+def password_confirmed(user):
+    """
+    Whether the form holds the reader's current password. Asked before
+    anything that gives a new way into the account, so that a borrowed
+    open session is not enough. Flashes the problem.
+    """
+
+    keys = ("user:" + user.lower(), "address:" + (request.remote_addr or ""))
+
+    if logins.blocked(*keys):
+        flash("Too many wrong passwords. Please wait a few minutes.")
+        return False
+
+    if not user_store.authenticate(user, request.form.get("current_password", "")):
+        logins.failed(*keys)
+        flash("The current password is not right.")
+        return False
+
+    return True
+
+
+@app.route("/auth/google", methods=["POST"])
+def google_start():
+    if not google_login.configured():
+        return render_template("404.html"), 404
+
+    user = session.get("user_id")
+
+    if user and not password_confirmed(user):
+        return redirect(url_for("topics") + "#sign-in")
+
+    address, session["google_flow"] = google_login.begin(
+        google_redirect_uri(), "link" if user else "login", user
+    )
+
+    return redirect(address)
+
+
+@app.route("/auth/google/callback")
+def google_callback():
+    flow = session.pop("google_flow", None)
+    user = session.get("user_id")
+    back = redirect(url_for("topics") + "#sign-in" if user else url_for("login"))
+
+    if request.args.get("error"):
+        flash("Signing in with Google was cancelled.")
+        return back
+
+    try:
+        found = google_login.finish(
+            flow, request.args.get("state", ""), request.args.get("code", ""),
+            google_redirect_uri(),
+        )
+    except google_login.GoogleError as error:
+        request_metrics.count("google_failed")
+        logger.warning("Google sign-in failed: %s", error)
+        flash("Signing in with Google did not work. Please try again.")
+        return back
+
+    if flow["intent"] == "link":
+        if user is None or user != flow["user"]:
+            flash("Please log in and try again.")
+        elif google_login.link(user, found["id"]):
+            flash("Your Google account is linked.")
+        else:
+            flash("That Google account is already used by an account here.")
+        return back
+
+    known = google_login.user_of(found["id"])
+
+    if known:
+        request_metrics.count("google_login")
+        return start_session(known)
+
+    session["google_signup"] = {**found, "at": time.time()}
+
+    return redirect(url_for("google_signup"))
+
+
+@app.route("/signup/google", methods=["GET", "POST"])
+def google_signup():
+    """
+    First time with this Google account: choose a username.
+    """
+
+    found = session.get("google_signup")
+
+    if not found or time.time() - found["at"] > google_login.FLOW_SECONDS:
+        session.pop("google_signup", None)
+        flash("Please continue with Google again.")
+        return redirect(url_for("login"))
+
+    if request.method == "GET":
+        return render_template(
+            "google_signup.html", email=found["email"],
+            about_max=user_store.ABOUT_MAX_LENGTH,
+        )
+
+    username = request.form.get("username", "").strip()
+    address = "address:" + (request.remote_addr or "")
+
+    if google_login.user_of(found["id"]):  # The form was sent twice.
+        return start_session(google_login.user_of(found["id"]))
+
+    if not username:
+        flash("Choose a username.")
+    elif signups.blocked(address):
+        request_metrics.count("signup_refused")
+        flash("Too many accounts created from here. Please try again later.")
+    # A password nobody knows; the reader can set their own by email.
+    elif not register_user(username, secrets.token_urlsafe(32)):
+        flash("That username is not available.")
+    else:
+        signups.failed(address)  # Counts accounts made, not failures.
+        request_metrics.count("signup")
+        google_login.link(username, found["id"], has_password=False)
+        user_store.set_topics(username, chosen_topics())
+        user_store.set_about(username, request.form.get("about", ""))
+
+        if found["email"]:
+            user_store.set_email(username, found["email"])
+            user_store.verify_email(username, user_store.get_email(username))
+
+        return start_session(username)
+
+    return redirect(url_for("google_signup"))
+
+
+@app.route("/profile/google/unlink", methods=["POST"])
+@login_required
+def google_unlink():
+    if google_login.unlink(session["user_id"]):
+        flash("Your Google account is no longer linked.")
+    else:
+        flash("Set a password first, or you could not log in again.")
+
+    return redirect(url_for("topics") + "#sign-in")
+
+
+# ============================================================
+# EMAIL: CONFIRMATION, PASSWORD RESET AND THE DIGEST
+# ============================================================
+
+def may_email(*keys):
+    """Count a requested email; False if there were too many."""
+
+    if email_requests.blocked(*keys):
+        return False
+
+    email_requests.failed(*keys)
+    return True
+
+
+@app.route("/profile/email/verify", methods=["POST"])
+@login_required
+def send_email_verification():
+    user = session["user_id"]
+    email = user_store.get_email(user)
+    back = redirect(url_for("topics") + "#email-settings")
+
+    if not mailer.configured():
+        flash("Email is not set up on this site.")
+    elif not email:
+        flash("Add your email address and save your profile first.")
+    # A confirmed address can reset the password.
+    elif not password_confirmed(user):
+        pass
+    elif not may_email("user:" + user, "email:" + email.lower()):
+        flash("Too many emails requested. Please try again later.")
+    else:
+        account_email.send_verification(user, email)
+        flash(f"We sent a link to {email}. It works for 24 hours.")
+
+    return back
+
+
+@app.route("/email/confirm/<token>", methods=["GET", "POST"])
+def confirm_email(token):
+    """
+    Confirmed by a button, as mail programs open links to check them.
+    """
+
+    found = account_email.read_verify_token(token)
+
+    if request.method == "GET" and found:
+        return render_template(
+            "confirm.html", title="Confirm your email", button="Confirm my email",
+            text=f"Use {found[1]} for the NewsSphere account {found[0]}?",
+        )
+
+    if not found or not user_store.verify_email(*found):
+        return render_template(
+            "confirm.html", title="This link no longer works",
+            text="Please ask for a new one on your profile page.",
+        ), 400
+
+    return render_template(
+        "confirm.html", title="Your email is confirmed",
+        text="You can now reset your password by email and get the daily digest.",
+    )
+
+
+@app.route("/forgot", methods=["GET", "POST"])
+def forgot_password():
+    if not mailer.configured():
+        return render_template("404.html"), 404
+
+    if request.method == "GET":
+        return render_template("forgot.html")
+
+    email = request.form.get("email", "").strip().lower()[:user_store.EMAIL_MAX_LENGTH]
+
+    if may_email("email:" + email, "address:" + (request.remote_addr or "")):
+        for user, address in user_store.accounts_with_email(email)[:5]:
+            account_email.send_reset(user, address)
+
+    # The same answer always, so nobody learns who has an account.
+    flash("If a NewsSphere account has confirmed that address, a link is on its way.")
+
+    return redirect(url_for("login"))
+
+
+@app.route("/profile/password/email", methods=["POST"])
+@login_required
+def email_password_link():
+    user = session["user_id"]
+    email = user_store.verified_email(user)
+
+    if not mailer.configured() or not email:
+        flash("Confirm your email address first.")
+    elif not may_email("user:" + user, "email:" + email.lower()):
+        flash("Too many emails requested. Please try again later.")
+    else:
+        account_email.send_reset(user, email)
+        flash(f"We sent a link to {email}. It works for 30 minutes.")
+
+    return redirect(url_for("topics") + "#password")
+
+
+@app.route("/reset/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    user = account_email.read_reset_token(token)
+
+    if user is None:
+        return render_template(
+            "confirm.html", title="This link no longer works",
+            text="It was used already or is more than 30 minutes old. "
+                 "Please ask for a new one.",
+        ), 400
+
+    if request.method == "GET":
+        return render_template(
+            "reset.html", user=user, password_min=user_store.PASSWORD_MIN_LENGTH
+        )
+
+    new = request.form.get("new_password", "")
+
+    if len(new) < user_store.PASSWORD_MIN_LENGTH:
+        flash(f"The new password needs at least {user_store.PASSWORD_MIN_LENGTH} characters.")
+        return redirect(url_for("reset_password", token=token))
+    if new != request.form.get("confirm_password", ""):
+        flash("The new passwords do not match.")
+        return redirect(url_for("reset_password", token=token))
+
+    user_store.set_password(user, new)
+    google_login.password_was_set(user)
+    logins.succeeded("user:" + user.lower())
+    account_email.send_password_changed(user)
+    request_metrics.count("password_reset")
+    session.clear()
+    flash("Your password has been changed. Please log in.")
+
+    return redirect(url_for("login"))
+
+
+@app.route("/profile/digest", methods=["POST"])
+@login_required
+def save_digest():
+    user = session["user_id"]
+
+    if not request.form.get("daily"):
+        digest_mail.unsubscribe(user)
+        flash("The daily digest is off.")
+    elif not user_store.verified_email(user):
+        flash("Confirm your email address first.")
+    else:
+        try:
+            digest_mail.subscribe(
+                user, request.form.get("hour", ""), request.form.get("timezone", "UTC")
+            )
+            flash("Your daily digest is on.")
+        except ValueError:
+            flash("Choose an hour for the digest.")
+
+    return redirect(url_for("topics") + "#email-settings")
+
+
+@app.route("/unsubscribe/<token>", methods=["GET", "POST"])
+def unsubscribe(token):
+    user = account_email.read_unsubscribe_token(token)
+
+    if user is None:
+        return render_template(
+            "confirm.html", title="This link does not work",
+            text="You can turn the digest off on your profile page.",
+        ), 400
+
+    if request.method == "GET":
+        return render_template(
+            "confirm.html", title="Stop the daily digest?", button="Unsubscribe",
+            text=f"The NewsSphere account {user} will get no more digests.",
+        )
+
+    digest_mail.unsubscribe(user)
+
+    return render_template(
+        "confirm.html", title="You are unsubscribed",
+        text="You will get no more digests. You can turn them on again in your profile.",
+    )
 
 
 # ============================================================

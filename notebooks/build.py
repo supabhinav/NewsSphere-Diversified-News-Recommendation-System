@@ -13,7 +13,11 @@ import os
 FOLDER = os.path.dirname(os.path.abspath(__file__))
 MODULES = [
     "prepare", "time_order", "data", "metrics", "words", "model",
-    "pretrained"
+    "article_text", "pretrained", "blend_study"
+]
+# Modules from other folders that those need.
+OTHER_FILES = [
+    "backend/blend.py", "evaluation/__init__.py", "evaluation/metrics.py"
 ]
 
 
@@ -45,16 +49,28 @@ following day, and saves one zip file to bring back to the project.
 3. *Runtime* > *Run all*, and allow access to Google Drive when asked. Progress is saved
    there, in the folder `newssphere`, because Colab can disconnect.
 4. If it disconnects, choose *Run all* again: it continues from the last finished epoch.
-5. Keep about 8 GB of Google Drive free. Afterwards, download `newssphere_gpu_results.zip`
+5. Keep about 10 GB of Google Drive free. Afterwards, download `newssphere_gpu_results.zip`
    and empty the Drive trash.
+
+Section 5 tries the largest batches and every step on a little data first and prints how long the whole run will
+take, so a problem shows up within minutes. Then put the zip file in the project and run
+`python -m mind.install_gpu_results newssphere_gpu_results.zip`.
 
 No password or API key is needed.
 """)
 
 SETTINGS = code("""
-# A pretrained language model from huggingface.co
-LANGUAGE_MODEL = "distilbert-base-uncased"
-EPOCHS = 3
+# A pretrained language model from huggingface.co (BERT, RoBERTa or DistilBERT family).
+# The site's first model was distilbert-base-uncased with TRAIN_LAYERS = 6, TEXT_TOKENS = 32
+# and SUMMARIES = False: test AUC 0.6844. The settings below gave 0.6967
+# (0.6857 with EPOCHS = 3), the model in use.
+LANGUAGE_MODEL = "roberta-base"
+# Only the last layers are fine-tuned. Fewer is faster and needs less memory.
+TRAIN_LAYERS = 6
+# Read the summary after the headline, up to this many tokens in total.
+SUMMARIES = True
+TEXT_TOKENS = 64
+EPOCHS = 5
 BATCH_SIZE = 128
 HISTORY = 50
 
@@ -65,6 +81,8 @@ QUICK_TRIAL = None
 
 PLATFORM = code("""
 import os, shutil, sys, tempfile
+# Must be set before PyTorch is loaded. Leaves fewer gaps in the GPU's memory.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import torch
 
 # Steps between checkpoints. There is always one after each epoch.
@@ -132,40 +150,49 @@ if not os.path.exists(prepare.impressions_path("test")):
 
 LOAD = code("""
 import numpy as np
-from mind.data import load_impressions, load_news, load_training_days
+from mind.data import load_hours, load_impressions, load_news, load_training_days
 
 news = load_news()
 days = load_training_days()
 test = load_impressions("test")
+test_hours = load_hours("test")
 
 def some_users(impressions):
     if not QUICK_TRIAL:
-        return impressions
-    users = np.unique(impressions.users)[:QUICK_TRIAL]
-    return impressions.select(np.isin(impressions.users, users))
+        return np.ones(len(impressions), dtype=bool)
+    return np.isin(impressions.users, np.unique(impressions.users)[:QUICK_TRIAL])
 
-early, validation, full, test = map(
-    some_users, (days.early, days.validation, days.full, test)
+test_hours = test_hours[some_users(test)]
+early, validation, full, test = (
+    part.select(some_users(part))
+    for part in (days.early, days.validation, days.full, test)
 )
 for name, part in dict(early=early, validation=validation, full=full, test=test).items():
     print(f"{name}: {len(part):,} impressions")
 """)
 
 MODEL = code("""
+import transformers
 from transformers import AutoModel, AutoTokenizer
 from mind import pretrained
 
+print("PyTorch", torch.__version__, "- Transformers", transformers.__version__)
+
 tokenizer = AutoTokenizer.from_pretrained(LANGUAGE_MODEL)
-tokens, mask = pretrained.tokenize(tokenizer, pretrained.article_texts(news))
+texts = pretrained.article_texts(news, SUMMARIES)
+tokens, mask = pretrained.tokenize(tokenizer, texts, TEXT_TOKENS)
 
 def new_model():
     torch.manual_seed(0)
-    return pretrained.PretrainedRecommender(
-        AutoModel.from_pretrained(LANGUAGE_MODEL).float()
-    ).to(DEVICE)
+    language_model = AutoModel.from_pretrained(LANGUAGE_MODEL).float()
+    pretrained.train_top_layers(language_model, TRAIN_LAYERS)
+    return pretrained.PretrainedRecommender(language_model).to(DEVICE)
 
 # A checkpoint is only used again with the same settings.
-RUN = f"{LANGUAGE_MODEL.split('/')[-1]}_{EPOCHS}_{BATCH_SIZE}_{HISTORY}.pt"
+RUN = "_".join(map(str, (
+    LANGUAGE_MODEL.split("/")[-1], TRAIN_LAYERS, TEXT_TOKENS, int(SUMMARIES),
+    EPOCHS, BATCH_SIZE, HISTORY
+))) + ".pt"
 EARLY_CHECKPOINT = os.path.join(OUTPUT, "checkpoint_early_" + RUN)
 FULL_CHECKPOINT = os.path.join(OUTPUT, "checkpoint_full_" + RUN)
 
@@ -173,7 +200,7 @@ FULL_CHECKPOINT = os.path.join(OUTPUT, "checkpoint_full_" + RUN)
 for folder, _, files in os.walk("/kaggle/input"):
     for file in files:
         target = os.path.join(OUTPUT, file)
-        if file.startswith("checkpoint_") and not os.path.exists(target):
+        if target in (EARLY_CHECKPOINT, FULL_CHECKPOINT) and not os.path.exists(target):
             print("Using", os.path.join(folder, file))
             shutil.copy(os.path.join(folder, file), target)
 
@@ -181,6 +208,98 @@ settings = dict(
     tokens=tokens, mask=mask, epochs=EPOCHS, batch_size=BATCH_SIZE, history=HISTORY,
     save_every=SAVE_EVERY
 )
+
+def export(path, model):
+    pretrained.export(
+        path, model, tokens, mask, HISTORY, LANGUAGE_MODEL, summaries=SUMMARIES
+    )
+""")
+
+SELF_TEST = code("""
+import time
+from mind.data import sample_batches
+
+def count_steps(part):
+    return sum(1 for _ in sample_batches(part, BATCH_SIZE, 4, np.random.default_rng(0)))
+
+def memory_test():
+    # Batches differ in size, so try the largest ones of the whole run.
+    model = new_model().train()
+    torch.cuda.reset_peak_memory_stats()
+    for part in (early, full):
+        users, candidates = pretrained.largest_batch(part, mask, EPOCHS, BATCH_SIZE, HISTORY)
+        pretrained.batch_loss(model, part, users, candidates, tokens, mask, HISTORY).backward()
+        model.zero_grad()
+    # Training also stores two numbers for every weight that it changes.
+    extra = sum(8 * p.numel() for p in model.parameters() if p.requires_grad)
+    needed = torch.cuda.max_memory_allocated() + extra
+    available = torch.cuda.get_device_properties(0).total_memory
+    print(f"GPU memory for the largest batch: {needed / 1e9:.1f} of {available / 1e9:.1f} GB")
+    assert needed < 0.9 * available, "Too little GPU memory: lower BATCH_SIZE or TRAIN_LAYERS"
+
+def self_test(steps=30):
+    # All impressions of some random readers, as in real training.
+    clicks = np.bincount(early.groups, early.clicks, minlength=len(early))
+    per_reader = np.bincount(early.users, clicks, minlength=len(early.histories))
+    order = np.random.default_rng(0).permutation(len(per_reader))
+    chosen = order[np.cumsum(per_reader[order]) <= steps * BATCH_SIZE]
+    small = early.select(np.isin(early.users, chosen))
+
+    with tempfile.TemporaryDirectory() as folder:
+        once = {**settings, "epochs": 1, "checkpoint_path": os.path.join(folder, "check.pt")}
+        model = new_model()
+        before = {name: p.detach().cpu().clone() for name, p in model.named_parameters()}
+        _, log = pretrained.train(model, small, None, **once)
+        assert np.isfinite(log[0]["loss"]), "The loss is not a number"
+
+        changed = {
+            name for name, p in model.named_parameters()
+            if not torch.equal(before[name], p.detach().cpu())
+        }
+        trainable = {name for name, p in model.named_parameters() if p.requires_grad}
+        assert changed <= trainable, "A frozen layer has changed"
+        assert any(name.startswith("language_model.") for name in changed)
+        assert any(name.startswith("user_encoder.") for name in changed)
+
+        # A finished checkpoint is loaded, not trained again.
+        again = new_model()
+        pretrained.train(again, small, None, **once)
+        assert all(
+            torch.equal(a, b) for a, b in zip(model.state_dict().values(), again.state_dict().values())
+        ), "The checkpoint does not restore the model"
+        del again
+
+        # The site loads these files and must get the same article vectors.
+        export(os.path.join(folder, "full.pt"), model)
+        pretrained.export_site(
+            folder, os.path.join(folder, "full.pt"), os.path.join(folder, "vectors.npz"),
+            tokenizer, news["news_id"], []
+        )
+        site, site_tokenizer, saved = pretrained.load_site(folder)
+        with np.load(os.path.join(folder, "vectors.npz")) as data:
+            expected = torch.from_numpy(data["vectors"][:64].astype(np.float32))
+        with torch.no_grad():
+            actual = site.encode_news(
+                *pretrained.tokenize(site_tokenizer, texts[:64], saved["text_tokens"])
+            )
+            started = time.time()
+            site.encode_news(
+                *pretrained.tokenize(site_tokenizer, texts[:1], saved["text_tokens"])
+            )
+            one = time.time() - started
+        closest = torch.nn.functional.cosine_similarity(expected, actual).min().item()
+        assert closest > 0.99, f"The site would get other vectors ({closest:.3f})"
+
+    print("Self-test passed.")
+    print(f"One article on this machine's CPU: {one * 1000:.0f} ms")
+    total = EPOCHS * (count_steps(early) + count_steps(full))
+    hours = total * log[0]["seconds_per_step"] / 3600
+    print(f"Training everything takes at most about {hours:.1f} hours, plus testing.")
+
+if DEVICE == "cuda":
+    memory_test()
+self_test()
+torch.cuda.empty_cache()
 """)
 
 EARLY = code("""
@@ -190,10 +309,13 @@ best_epoch, early_log = pretrained.train(
     checkpoint_path=EARLY_CHECKPOINT, **settings
 )
 print("Best epoch:", best_epoch)
-pretrained.export(
-    os.path.join(OUTPUT, "pretrained_early.pt"),
-    model, tokens, mask, HISTORY, LANGUAGE_MODEL
-)
+
+# The same model trained for 3 epochs has 0.6810 on this day.
+best_auc = max(entry["auc"] for entry in early_log)
+if not QUICK_TRIAL and best_auc <= 0.6810:
+    raise RuntimeError(f"Stopped to save GPU time: validation AUC is only {best_auc:.4f}")
+
+export(os.path.join(OUTPUT, "pretrained_early.pt"), model)
 del model
 torch.cuda.empty_cache()
 """)
@@ -204,23 +326,23 @@ _, full_log = pretrained.train(
     model, full, None, stop_after=best_epoch,
     checkpoint_path=FULL_CHECKPOINT, **settings
 )
-pretrained.export(
-    os.path.join(OUTPUT, "pretrained.pt"),
-    model, tokens, mask, HISTORY, LANGUAGE_MODEL
-)
+export(os.path.join(OUTPUT, "pretrained.pt"), model)
 """)
 
 TEST = code("""
-import json, zipfile
 from mind.metrics import impression_metrics
 
 scorer = pretrained.make_scorer(model, tokens, mask, HISTORY)
-metrics = impression_metrics(test, scorer.score(test))
+scores = scorer.score(test)
+metrics = impression_metrics(test, scores)
 report = {
     "settings": {
-        "language_model": LANGUAGE_MODEL, "epochs": EPOCHS, "best_epoch": best_epoch,
+        "language_model": LANGUAGE_MODEL, "train_layers": TRAIN_LAYERS,
+        "summaries": SUMMARIES, "text_tokens": TEXT_TOKENS,
+        "epochs": EPOCHS, "best_epoch": best_epoch,
         "batch_size": BATCH_SIZE, "history": HISTORY, "quick_trial": QUICK_TRIAL
     },
+    "versions": {"torch": torch.__version__, "transformers": transformers.__version__},
     "impressions": {
         "early": len(early), "validation": len(validation),
         "full": len(full), "test": len(test)
@@ -236,24 +358,52 @@ report = {
     }
 }
 
-with open(os.path.join(OUTPUT, "metrics.json"), "w") as f:
+print("Test day:")
+for name, value in report["test"].items():
+    print(f"  {name}: {value['mean']:.4f} +/- {value['margin']:.4f}")
+if not QUICK_TRIAL:
+    print("The model it would replace (RoBERTa, 5 epochs): auc 0.6967, ndcg@10 0.4418")
+""")
+
+SAVE = code("""
+import json, zipfile
+from mind import blend_study
+
+SITE = os.path.join(OUTPUT, "site")
+os.makedirs(SITE, exist_ok=True)
+
+names, topics = np.unique(news["sub_cat"], return_inverse=True)
+blend_report, weights, usual = blend_study.study(
+    test, test_hours, scores, scorer.news.numpy(), topics
+)
+blend_study.save(
+    blend_report, weights, usual, names,
+    blend_path=os.path.join(SITE, "blend_weights.json"), results_dir=SITE
+)
+print(blend_study.to_markdown(blend_report))
+if not QUICK_TRIAL:
+    print("The same with the model it would replace: 0.6893 (past data), 0.7162 (with clicks)")
+
+pretrained.export_site(
+    SITE, os.path.join(OUTPUT, "pretrained.pt"), os.path.join(SITE, "vectors.npz"),
+    tokenizer, news["news_id"], scores
+)
+with open(os.path.join(SITE, "metrics.json"), "w") as f:
     json.dump(report, f, indent=2)
 
 RESULT = os.path.join(OUTPUT, "newssphere_gpu_results.zip")
 with zipfile.ZipFile(RESULT, "w", zipfile.ZIP_DEFLATED) as archive:
-    for file in ("metrics.json", "pretrained.pt", "pretrained_early.pt"):
-        archive.write(os.path.join(OUTPUT, file), file)
+    for folder, _, files in os.walk(SITE):
+        for file in files:
+            path = os.path.join(folder, file)
+            archive.write(path, os.path.relpath(path, SITE))
 
 # Only needed to continue an interrupted run.
 for file in (EARLY_CHECKPOINT, FULL_CHECKPOINT):
     if os.path.exists(file):
         os.remove(file)
+shutil.rmtree(SITE)
 
-print("Test day:")
-for name, value in report["test"].items():
-    print(f"  {name}: {value['mean']:.4f} +/- {value['margin']:.4f}")
-if not QUICK_TRIAL:
-    print("For comparison, the model trained on a CPU: auc 0.6627, ndcg@10 0.4105")
 print("Bring this file back to the project:", RESULT)
 """)
 
@@ -279,6 +429,10 @@ def project_files():
 
         with open(path, encoding="utf-8") as f:
             files[f"mind/{name}.py"] = f.read()
+
+    for name in OTHER_FILES:
+        with open(os.path.join(FOLDER, "..", *name.split("/")), encoding="utf-8") as f:
+            files[name] = f.read()
 
     parts = ["FILES = {}"]
 
@@ -309,14 +463,24 @@ def build():
         markdown("## 4. Model"),
         MODEL,
         markdown(
-            "## 5. Train without the last day\n\nThe last training day "
+            "## 5. Self-test\n\nTrains for a few steps, saves, loads the result the "
+            "way the site does, and estimates the time for the whole run."
+        ),
+        SELF_TEST,
+        markdown(
+            "## 6. Train without the last day\n\nThe last training day "
             "decides how many epochs are best."
         ),
         EARLY,
-        markdown("## 6. Train on the whole training period"),
+        markdown("## 7. Train on the whole training period"),
         FULL,
-        markdown("## 7. Test on the following day and save the results"),
-        TEST
+        markdown("## 8. Test on the following day"),
+        TEST,
+        markdown(
+            "## 9. Save the results\n\nAlso fits the weights of the signals that the "
+            "site adds to the model's score (backend/blend.py) for this model."
+        ),
+        SAVE
     ]
 
     return {

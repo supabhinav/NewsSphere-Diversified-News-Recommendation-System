@@ -1,0 +1,17 @@
+{% extends "_auth.html" %}
+
+{% block title %}Choose a new password | NewsSphere{% endblock %}
+{% block heading %}Choose a new password{% endblock %}
+
+{% block form %}
+<p class="note">For the account <strong>{{ user }}</strong>. All its devices will be logged out.</p>
+<form method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="username" value="{{ user }}" autocomplete="username">
+    <label for="new_password">New password <span class="optional">(at least {{ password_min }} characters)</span></label>
+    <input id="new_password" name="new_password" type="password" autocomplete="new-password" minlength="{{ password_min }}" required autofocus>
+    <label for="confirm_password">New password again</label>
+    <input id="confirm_password" name="confirm_password" type="password" autocomplete="new-password" minlength="{{ password_min }}" required>
+    <button class="button" type="submit">Change password</button>
+</form>
+{% endblock %}

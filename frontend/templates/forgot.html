@@ -1,0 +1,15 @@
+{% extends "_auth.html" %}
+
+{% block title %}Forgot your password? | NewsSphere{% endblock %}
+{% block heading %}Forgot your password?{% endblock %}
+
+{% block form %}
+<p class="note">Enter the email address you confirmed on your profile. We will send you a link to choose a new password.</p>
+<form method="POST" action="{{ url_for('forgot_password') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" autocomplete="email" required autofocus>
+    <button class="button" type="submit">Send the link</button>
+</form>
+<p class="auth-switch"><a href="{{ url_for('login') }}">Back to log in</a></p>
+{% endblock %}

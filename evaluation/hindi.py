@@ -31,14 +31,16 @@ from .stories import (
     pair_scores, parse_groups,
 )
 from backend.database import BASE_DIR
+from backend.stories import HINDI_THRESHOLD
 
 DATA_PATH = os.path.join(BASE_DIR, "data", "story_clusters_hi.json")
 EDITION = ("hi", "IN", "IN:hi")
 
+USED = "Hindi-aware pattern (used)"
 TOKENIZERS = {
     "Default pattern (cuts Hindi words)": {"token_pattern": r"(?u)\b\w\w+\b"},
-    "Hindi-aware pattern (used)": {"token_pattern": language.TOKEN_PATTERN,
-                                   "stop_words": language.STOP_WORDS},
+    USED: {"token_pattern": language.TOKEN_PATTERN,
+           "stop_words": language.STOP_WORDS},
 }
 
 
@@ -119,6 +121,13 @@ def evaluate():
             **clustering_scores(similar, labels, threshold),
             **retrieval(test, options),
         }
+
+        if name == USED:
+            report["site"] = {
+                "threshold": HINDI_THRESHOLD,
+                **clustering_scores(similar, labels, HINDI_THRESHOLD),
+            }
+
         report["headlines"] = len(titles)
 
     lines = [
@@ -137,6 +146,15 @@ def evaluate():
             f"| {name} | {row['average_precision']:.3f} | {row['f1']:.3f} | "
             f"{row['ari']:.3f} | {row['recall@1']:.3f} | {row['recall@6']:.3f} |"
         )
+
+    site = report["site"]
+    lines += [
+        "",
+        f"The site uses the threshold {site['threshold']} instead of "
+        f"{report['methods'][USED]['threshold']}: F1 {site['f1']:.3f}, precision "
+        f"{site['precision']:.3f}, recall {site['recall']:.3f}. Every labelled headline belongs "
+        "to a group; in the live feed most do not, and a lower threshold joins unrelated ones.",
+    ]
 
     os.makedirs(RESULTS_DIR, exist_ok=True)
 

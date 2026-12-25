@@ -15,6 +15,11 @@ from flask import abort, request, session
 # CSRF
 # ============================================================
 
+# Mail programs send the one-click unsubscribe themselves, without a
+# session; the signed token in its address is the permission.
+CSRF_EXEMPT = {"unsubscribe"}
+
+
 def csrf_token():
     """
     The token for this session, made on first use. Every form sends it
@@ -32,7 +37,7 @@ def check_csrf():
     Called before every request: reject a POST without the right token.
     """
 
-    if request.method != "POST":
+    if request.method != "POST" or request.endpoint in CSRF_EXEMPT:
         return
 
     expected = session.get("csrf_token")

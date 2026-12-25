@@ -4,6 +4,15 @@
 {% block heading %}Log in{% endblock %}
 
 {% block form %}
+{% from "_google.html" import google_button %}
+{% if google_ready %}
+{# _top: on Hugging Face the site is inside a frame, which Google refuses. #}
+<form method="POST" action="{{ url_for('google_start') }}" target="_top">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {{ google_button("Continue with Google") }}
+</form>
+<p class="auth-or"><span>or</span></p>
+{% endif %}
 <form method="POST" action="{{ url_for('login') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label for="username">Username</label>
@@ -14,5 +23,6 @@
 
     <button class="button" type="submit">Log in</button>
 </form>
+{% if mail_ready %}<p class="auth-switch"><a href="{{ url_for('forgot_password') }}">Forgot your password?</a></p>{% endif %}
 <p class="auth-switch">New here? <a href="{{ url_for('signup') }}">Create an account</a></p>
 {% endblock %}
